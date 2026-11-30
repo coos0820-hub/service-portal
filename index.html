@@ -110,7 +110,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.19 (2026-11-23)';
+const VER='v1.20 (2026-11-30)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -135,7 +135,7 @@ function buildSys(){
   const ord=k=>{const i=(h.order||[]).indexOf(k);return i<0?1000+SYSALL.findIndex(x=>x.k===k):i};
   SYS=SYSALL.filter(x=>!(h.hidden||[]).includes(x.k)).sort((a,b)=>ord(a.k)-ord(b.k));
 }
-const AUX=[{k:'portal',name:'入口網站',code:'00',match:/入口|portal/i},{k:'settings',name:'共用設定',code:'01',match:/共用設定|setting/i}];
+const AUX=[{k:'portal',name:'入口網站',code:'00',match:/入口|portal/i},{k:'settings',name:'共用設定',code:'01',match:/共用設定|setting/i},{k:'quote',name:'報價預估',code:'60',match:/報價|quote/i}];
 const DEF_FAMILIES=["R5","Mink","COBRA","Seco","Dolphin","Panda","Puma","Samos","Fossa","Huckepack","其他品牌"];
 const DEF_SET=()=>({app:'shared-settings',ver:1,families:[...DEF_FAMILIES],
   formats:{wo:{example:'',pattern:'',note:''},fsn:{example:'',pattern:'',note:''}},
@@ -165,7 +165,7 @@ async function pinHash(v){const b=await crypto.subtle.digest('SHA-256',new TextE
 /* 從 GitHub Pages 開啟時，各系統網頁不在資料夾裡 → 開啟按鈕一律連 GitHub Pages */
 const WEBLINK=()=>/\.github\.io$/i.test(location.hostname);
 const MODE=()=>localStorage.getItem('svc_portal_mode')==='each'?'each':'root';
-const EACH_KEYS=()=>['settings',...SYSB.map(s=>s.k)];
+const EACH_KEYS=()=>['settings','quote',...SYSB.map(s=>s.k)];
 const DEF_LINKS={report:'https://coos0820-hub.github.io/Service-time-reporting/',fs:'https://coos0820-hub.github.io/Field-service/',cq:'https://coos0820-hub.github.io/Customer-issue/',teardown:'',rs:'https://coos0820-hub.github.io/Repair-shop/'};
 
 /* ---------- 小工具 ---------- */
@@ -303,7 +303,7 @@ function normSet(j){const d=DEF_SET();j=Object.assign(d,j);j.formats=Object.assi
 
 async function loadAll(){
   if(S.loading||!ready())return;S.loading=true;setStat('讀取中…');
-  S.data={};S.info={};S.errs={};
+  S.data={};S.info={};S.errs={};Q.loaded=false;
   try{
     if(MODE()==='each'){S.dirs={};for(const k in S.each)if(!S.needGrant.includes(k))S.dirs[k]={name:S.each[k].name,h:S.each[k]};render();try{await withTimeout(loadSettings(),10000,TMSG)}catch(e){S.set=S.set||DEF_SET();buildSys();S.errs.settings=e.message}}
     else{await mapDirs();await loadSettings();
@@ -354,14 +354,14 @@ function summarize(key){
 }
 
 /* ---------- 畫面 ---------- */
-const TABS=[['home','首頁'],['kiosk','📺 看板'],['settings','⚙ 共用設定'],['check','部署檢查']];
+const TABS=[['home','首頁'],['kiosk','📺 看板'],['quote','💰 報價預估'],['settings','⚙ 共用設定'],['check','部署檢查']];
 function render(){
   if(!S._sysBuilt){buildSys();S._sysBuilt=1}
   $('#ver').textContent=VER;setStat(S.loading?'讀取中…':'');
   const br=$('#bRoot');const need=MODE()!=='each'&&(!S.root||S.perm!=='granted');
   br.style.display=need?'':'none';br.textContent=S.root?'授權讀取':'連結共用根目錄';
   $('#nav').innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${S.tab===k?'on':''}">${l}</button>`).join('');
-  $('#main').innerHTML=S.tab==='home'?vHome():S.tab==='kiosk'?vKiosk():S.tab==='settings'?vSettings():vCheck();
+  $('#main').innerHTML=S.tab==='home'?vHome():S.tab==='kiosk'?vKiosk():S.tab==='settings'?vSettings():S.tab==='quote'?vQuote():vCheck();
   if(S.tab==='check'&&!S.check&&ready())runCheck();
 }
 const OLD_LINKS=['https://coos0820-hub.github.io/service-report/','https://coos0820-hub.github.io/field-service/'];
@@ -699,6 +699,275 @@ async function saveSet(){
   }catch(e){toast('儲存失敗：'+e.message,true)}
 }
 
+/* ================= 💰 報價預估（v1.20） =================
+   資料夾：SharePoint 60_報價預估（不經中繼、不複製到內網）
+     quote_settings.json      費率、間接人工 %、管銷 % 選項、標準大修包、客製化改造、可使用的角色
+     quotes/QE-YYYYMMDD-NN.json  每筆報價預估（成本）
+   費率等敏感資料只放在這個資料夾，不寫進共用設定、不寫進程式碼。 */
+const QSET_FILE='quote_settings.json';
+const QROLES=[['chief','主任'],['rsSched','Repair Shop 排程'],['rs','Repair Shop 工程師'],['eng','FS 工程師'],['salesIn','內勤業務'],['salesOut','外勤業務'],['viewer','檢視者']];
+const QDEF=()=>({app:'quote-settings',ver:1,laborRate:0,indirectPct:25,utilRate:0,deprRate:0,mgmtOpts:[10,15,20],mgmtDefault:15,roles:['chief','rsSched'],kits:[],mods:[],updatedAt:'',updatedBy:''});
+const Q={excl:{},tab:'new',set:null,setExists:false,list:[],loaded:false,err:'',fam:'',models:[],f:null,view:null};
+const qss={get(k){try{return JSON.parse(sessionStorage.getItem(k))}catch(e){return null}},set(k,v){try{sessionStorage.setItem(k,JSON.stringify(v))}catch(e){}},del(k){try{sessionStorage.removeItem(k)}catch(e){}}};
+const money=n=>'NT$ '+Math.round(+n||0).toLocaleString('en-US');
+const num=v=>{const n=parseFloat(String(v??'').replace(/,/g,''));return isFinite(n)?n:0};
+const r1=n=>Math.round(n*10)/10;
+
+/* ---------- 讀寫 ---------- */
+async function qLoad(){
+  const d=S.dirs.quote;Q.err='';if(!d){Q.loaded=true;return}
+  try{await withTimeout((async()=>{
+    Q.set=QDEF();Q.setExists=false;
+    try{const j=JSON.parse((await (await (await d.h.getFileHandle(QSET_FILE)).getFile()).text()).replace(/^﻿/,''));if(j&&j.app==='quote-settings'){Q.set=Object.assign(QDEF(),j);Q.setExists=true}}catch(e){}
+    const L=[];try{const qd=await d.h.getDirectoryHandle('quotes');
+      for await(const [n,h] of qd.entries()){if(h.kind!=='file'||!/^QE-.*\.json$/i.test(n))continue;
+        try{const j=JSON.parse((await (await h.getFile()).text()).replace(/^﻿/,''));if(j&&j.app==='quote'&&j.id)L.push(j)}catch(e){}}}catch(e){}
+    Q.list=L.sort((a,b)=>String(b.id).localeCompare(String(a.id)));
+  })(),15000,TMSG)}catch(e){Q.err=e.message}
+  Q.loaded=true;
+}
+async function qWritable(){
+  const d=S.dirs.quote;if(!d)throw new Error('還沒指定 60_報價預估 資料夾');
+  let p='prompt';try{p=await withTimeout(d.h.queryPermission({mode:'readwrite'}),6000)}catch(e){}
+  if(p!=='granted')p=await withTimeout(d.h.requestPermission({mode:'readwrite'}),30000,'等待授權逾時');
+  if(p!=='granted')throw new Error('沒有寫入權限');return d.h;
+}
+async function qWriteJSON(dir,name,obj){const fh=await dir.getFileHandle(name,{create:true});const w=await fh.createWritable();await w.write(JSON.stringify(obj,null,1));await w.close()}
+
+/* ---------- 登入（管理者＝入口網站管理密碼；其他人＝共用設定 PIN，角色要在允許清單） ---------- */
+const qWho=()=>qss.get('svc_quote_who');
+const qIsAdmin=()=>S.unlocked||(qWho()||{}).role==='admin';
+function qCan(){const w=qWho();if(S.unlocked)return true;if(!w)return false;if(w.role==='admin')return true;
+  const p=(S.set.people||[]).find(x=>x.name===w.name&&x.active!==false);return !!(p&&(p.roles||[]).some(r=>(Q.set||QDEF()).roles.includes(r)))}
+function qLoginView(){
+  const roles=(Q.set||QDEF()).roles;const ppl=(S.set.people||[]).filter(p=>p.active!==false&&p.name&&(p.roles||[]).some(r=>roles.includes(r)));
+  return `<div class="card lock" style="max-width:520px"><h3>💰 報價預估：請登入</h3>
+    <p class="hint">成本與費率屬於敏感資料，只有被允許的人能看。PIN 由入口網站「共用設定 → 人員」設定。</p>
+    <label class="hint">身分</label><select id="qWho" style="margin-bottom:8px"><option value="admin">🔧 系統管理者（入口網站管理密碼）</option>${ppl.map(p=>`<option value="${esc(p.name)}">${esc(p.name)}${p.pin?'':'（未設 PIN）'}</option>`).join('')}</select>
+    <input type="password" id="qPw" placeholder="密碼／PIN" style="margin-bottom:8px" autocomplete="off">
+    <button class="btn pri" data-act="qlogin">登入</button>
+    <p class="hint" style="margin-top:10px">目前允許的角色：${roles.map(r=>(QROLES.find(x=>x[0]===r)||[r,r])[1]).join('、')||'（只有管理者）'}；可在「設定」頁修改。</p></div>`;
+}
+async function qLogin(){
+  const who=$('#qWho').value,v=$('#qPw').value;if(!v){toast('請輸入密碼／PIN',true);return}
+  if(who==='admin'){if(!S.set.adminHash){toast('還沒有管理密碼，請先到「共用設定」設定',true);return}
+    if(await sha(v)!==S.set.adminHash){toast('密碼錯誤',true);return}qss.set('svc_quote_who',{role:'admin',name:'管理者'})}
+  else{const p=(S.set.people||[]).find(x=>x.name===who);if(!p||!p.pin){toast('「'+who+'」還沒有 PIN，請管理者到共用設定 → 人員設定',true);return}
+    if(await pinHash(v)!==p.pin){toast('PIN 錯誤',true);return}qss.set('svc_quote_who',{role:'person',name:who})}
+  if(!qCan()){qss.del('svc_quote_who');toast('這個身分沒有報價預估的權限',true);return}
+  render();
+}
+
+/* ---------- 型號比對（報工的型號是手打的：忽略大小寫、空白、-、數字前面的 0；「NC0400B/C」視為 NC0400B 和 NC0400C） ---------- */
+const qNorm=s=>String(s||'').toUpperCase().replace(/[\s\-_.]/g,'').replace(/(\D)0+(\d)/g,'$1$2');
+function qVariants(m){const parts=String(m||'').split('/').map(x=>x.trim()).filter(Boolean);if(!parts.length)return [];const base=parts[0];
+  return [base,...parts.slice(1).map(p=>p.length<base.length?base.slice(0,base.length-p.length)+p:p)].map(qNorm)}
+function qMatch(rec,sel){const a=qNorm(rec);if(!a)return false;return qVariants(sel).some(b=>a===b||(a.length-b.length===1&&a.startsWith(b))||(b.length-a.length===1&&b.startsWith(a)))}
+function qFams(){const st=S.set;const f=[...(st.families||[])];Object.keys(st.models||{}).forEach(k=>{if(!f.some(x=>x.toLowerCase()===k.toLowerCase()))f.push(k)});return f}
+function qRepRecs(){const r=S.data.report;return r&&r.data&&Array.isArray(r.data.records)?r.data.records.filter(x=>!x.deleted&&String(x.kind||'').toUpperCase()==='WS'&&x.wo):[]}
+function qModelsOf(fam){
+  const k=mkey(S.set,fam);const L=(k?S.set.models[k]:[]).map(m=>({m,src:'set'}));
+  const extra={};qRepRecs().filter(x=>String(x.model||'').toLowerCase()===String(fam).toLowerCase()&&x.modelNo).forEach(x=>{if(!L.some(o=>qMatch(x.modelNo,o.m)))extra[qNorm(x.modelNo)]=extra[qNorm(x.modelNo)]||String(x.modelNo).trim().toUpperCase()});
+  return [...L,...Object.values(extra).map(m=>({m,src:'rep'}))];
+}
+/* 報工時數（扣休息，算法同報工系統） */
+function qHours(r){const tm=t=>{if(!t)return null;const[a,b]=String(t).split(':');return +a*60+ +b};const s=tm(r.start),e=tm(r.end);if(s==null||e==null||e<=s)return 0;
+  const m=(S.data.report.data.master)||{};const br=m.breaks&&Object.keys(m.breaks).length?m.breaks:{'午休':m.lunch||['12:00','13:00']};
+  let rest=0;for(const v of Object.values(br)){const a=tm(v[0]),b=tm(v[1]);if(a!=null&&b!=null)rest+=Math.max(0,Math.min(e,b)-Math.max(s,a))}return Math.round((e-s-rest)/6)/10}
+/* (b) 同型號工單的實際工時 */
+function qRepHist(models){
+  if(!models.length)return [];const by={};
+  qRepRecs().filter(x=>models.some(m=>qMatch(x.modelNo,m))).forEach(x=>{const w=String(x.wo).trim().toUpperCase();const o=by[w]=by[w]||{wo:w,model:x.modelNo,d1:x.date,d2:x.date,staff:new Set(),h:0,st:{}};
+    const h=qHours(x);o.h+=h;o.staff.add(x.staff);if(x.date<o.d1)o.d1=x.date;if(x.date>o.d2)o.d2=x.date;if(x.station)o.st[x.station]=(o.st[x.station]||0)+h});
+  return Object.values(by).map(o=>({...o,h:r1(o.h),n:o.staff.size,staff:[...o.staff]})).sort((a,b)=>b.d2.localeCompare(a.d2));
+}
+function qAvg(rows){if(!rows.length)return null;const n=rows.length,h=rows.reduce((a,b)=>a+b.h,0)/n,p=rows.reduce((a,b)=>a+b.n,0)/n;return {n,h:r1(h),p:r1(p),per:r1(p?h/p:h)}}
+/* (a) 同型號歷史報價 */
+const qHistQuotes=models=>Q.list.filter(q=>!q.deleted&&models.some(m=>(q.models||[]).some(x=>qNorm(x)===qNorm(m)||qMatch(x,m))));
+
+/* ---------- 計算 ---------- */
+function qNewForm(avg){const s=Q.set||QDEF();
+  return {scope:'ws',cust:'',ref:'',note:'',people:avg?Math.max(1,Math.round(avg.p)):1,hours:avg?avg.per:0,laborRate:s.laborRate,indirectPct:s.indirectPct,
+    kits:[],mods:[],matOther:[],utilRate:s.utilRate,deprRate:s.deprRate,other:[],mgmtPct:s.mgmtDefault,mgmtCustom:!(s.mgmtOpts||[]).includes(+s.mgmtDefault),avgUsed:avg||null}}
+function qCalc(f){
+  const R=Math.round,sum=L=>L.reduce((a,b)=>a+num(b.price!=null?num(b.price)*num(b.qty||1):b.amt),0);
+  const d1=R(num(f.people)*num(f.hours)*num(f.laborRate)),d2=R(d1*num(f.indirectPct)/100);
+  const mk=R(sum(f.kits)),mm=R(sum(f.mods)),mo=R(f.matOther.reduce((a,b)=>a+num(b.amt),0)),d3=mk+mm+mo;
+  const d4=R(num(f.hours)*num(f.utilRate)),d5=R(num(f.hours)*num(f.deprRate)),d6=R(f.other.reduce((a,b)=>a+num(b.amt),0));
+  const sub=d1+d2+d3+d4+d5+d6,d7=R(sub*num(f.mgmtPct)/100);return {d1,d2,d3,mk,mm,mo,d4,d5,d6,sub,d7,total:sub+d7};
+}
+
+/* ---------- 畫面 ---------- */
+function vQuote(){
+  if(MODE()==='each'&&!S.each.quote)return banner()+`<div class="card"><h3>💰 報價預估</h3><p>請先指定 SharePoint 的 <b>Service System\\60_報價預估</b> 資料夾（沒有的話先在 SharePoint 新建）。這個資料夾不用中繼複製到內網。</p><button class="btn pri" data-act="pickeach" data-k="quote">指定 60_報價預估 資料夾</button></div>`;
+  if(!ready())return banner()+`<div class="card">請先連結資料夾。</div>`;
+  if(!S.dirs.quote)return `<div class="banner">找不到「60_報價預估」資料夾。請在 Service System 底下新建，或在共用設定 → 一般指定。</div>`;
+  if(!Q.loaded){qLoad().then(render);return `<div class="card">讀取中…</div>`}
+  if(Q.err)return `<div class="banner">讀取報價資料失敗：${esc(Q.err)} <button class="btn sm" data-act="qreload">重試</button></div>`;
+  if(!qCan())return qLoginView();
+  const w=qWho()||{name:'管理者'};const adm=qIsAdmin();
+  const tabs=[['new','新增預估'],['hist','歷史報價 '+Q.list.filter(q=>!q.deleted).length],...(adm?[['set','設定']]:[])];
+  if(Q.tab==='set'&&!adm)Q.tab='new';
+  return `<div class="row" style="margin-bottom:10px"><div class="stabs" style="margin:0">${tabs.map(([k,n])=>`<button data-act="qtab" data-k="${k}" class="${Q.tab===k?'on':''}">${n}</button>`).join('')}</div>
+    <span style="flex:1"></span><span class="hint">登入：${esc(w.name||'管理者')}</span><button class="btn sm" data-act="qlogout">登出</button><button class="btn sm" data-act="qreload">↻</button></div>
+    ${!Q.setExists?`<div class="banner">還沒有報價設定（費率都是 0）。${adm?'請到「設定」頁填入費率後儲存。':'請管理者到「設定」頁填入費率。'}</div>`:''}
+    ${Q.tab==='set'?qSetView():Q.tab==='hist'?qHistView():qNewView()}`;
+}
+function qNewView(){
+  const fams=qFams();const ms=Q.fam?qModelsOf(Q.fam):[];
+  const rep=qRepHist(Q.models),avg=qAvg(rep.filter(o=>!Q.excl[o.wo])),hq=qHistQuotes(Q.models);
+  const rsl=wo=>`<a href="${esc((S.set.links&&S.set.links.rs)||DEF_LINKS.rs)}#wo=${encodeURIComponent(wo)}" target="_blank" title="在 Repair Shop 查這張工單">${esc(wo)}</a>`;
+  const noRep=!S.data.report;
+  let h=`<div class="card"><h3>① 選機種、型號</h3>
+    <div class="row"><select id="qFam" style="max-width:220px"><option value="">— 機種 —</option>${fams.map(f=>`<option ${f===Q.fam?'selected':''}>${esc(f)}</option>`).join('')}</select>
+    ${Q.models.length?`<span class="hint">已選 ${Q.models.length} 個型號</span><button class="btn sm" data-act="qmclr">清除</button>`:''}</div>
+    ${Q.fam?`<div class="row" style="margin-top:8px">${ms.map(o=>`<label class="mchip" style="cursor:pointer"><input type="checkbox" data-qm="${esc(o.m)}" ${Q.models.includes(o.m)?'checked':''}> ${esc(o.m)}${o.src==='rep'?' <span class="hint">（報工）</span>':''}</label>`).join('')||'<span class="hint">這個機種還沒有型號，請到共用設定 → 機種／型號新增。</span>'}</div>
+      <p class="hint">標「（報工）」的是報工裡出現、但共用設定沒有的寫法。</p>`:''}</div>`;
+  if(Q.models.length){
+    h+=`<div class="card"><h3>② 歷史紀錄</h3>
+      <b>同型號工單實際工時</b>（報工）${noRep?'<span class="badc">　還沒連結報工資料夾，讀不到</span>':''}
+      ${avg?`<p style="margin:6px 0">平均：<b>${avg.p}</b> 人 × <b>${avg.per}</b> 小時／人 ＝ 總工時 <b>${avg.h}</b> 小時（${avg.n} 張工單${rep.length>avg.n?'，排除 '+(rep.length-avg.n)+' 張':''}）<br><span class="hint">還沒修完或只報了一部分的工單，取消左邊勾選就不算進平均。</span></p>`:noRep?'':'<p class="hint">報工裡沒有這些型號的工單。</p>'}
+      ${rep.length?`<div style="max-height:260px;overflow:auto"><table class="tbl"><tr><th title="取消勾選的工單不算進平均（例如還沒修完、只報了一部分）">平均</th><th>工單</th><th>型號</th><th>日期</th><th>人數</th><th>總工時</th><th>各站別</th></tr>${rep.map(o=>`<tr style="${Q.excl[o.wo]?'opacity:.45':''}"><td><input type="checkbox" data-qx="${esc(o.wo)}" ${Q.excl[o.wo]?'':'checked'}></td><td>${rsl(o.wo)}</td><td>${esc(o.model)}</td><td>${o.d1===o.d2?o.d1:o.d1+'～'+o.d2.slice(5)}</td><td title="${esc(o.staff.join('、'))}">${o.n}</td><td>${o.h}</td><td class="hint">${Object.entries(o.st).map(([k,v])=>esc(k)+' '+r1(v)).join('、')}</td></tr>`).join('')}</table></div>`:''}
+      <div style="margin-top:12px"><b>同型號歷史報價</b>
+      ${hq.length?`<table class="tbl"><tr><th>編號</th><th>日期</th><th>客戶</th><th>型號</th><th>人×時</th><th>直接人工</th><th>材料</th><th>總成本</th><th></th></tr>${hq.map(q=>`<tr><td>${esc(q.id)}</td><td>${String(q.createdAt||'').slice(0,10)}</td><td>${esc(q.cust||'')}</td><td>${esc((q.models||[]).join('、'))}</td><td>${q.input.people}×${q.input.hours}</td><td>${money(q.totals.d1)}</td><td>${money(q.totals.d3)}</td><td><b>${money(q.totals.total)}</b></td><td><button class="btn sm" data-act="qcopy" data-id="${esc(q.id)}">帶入</button></td></tr>`).join('')}</table>`:'<p class="hint">還沒有這些型號的報價。</p>'}</div></div>`;
+    if(!Q.f)Q.f=qNewForm(avg);
+    h+=qFormView(avg);
+  }
+  return h;
+}
+function qLines(key,label,withQty){const L=Q.f[key];
+  return `${L.map((x,i)=>`<div class="row" style="margin:4px 0"><input type="text" data-ql="${key}" data-i="${i}" data-k="name" value="${esc(x.name)}" placeholder="${label}" style="max-width:260px">
+    ${withQty?`<input type="text" data-ql="${key}" data-i="${i}" data-k="price" value="${x.price}" placeholder="單價" style="max-width:110px">×<input type="text" data-ql="${key}" data-i="${i}" data-k="qty" value="${x.qty}" style="max-width:60px">`:`<input type="text" data-ql="${key}" data-i="${i}" data-k="amt" value="${x.amt}" placeholder="金額" style="max-width:120px">`}
+    <button class="btn sm" data-act="qldel" data-k="${key}" data-i="${i}">✕</button></div>`).join('')}`;
+}
+function qFormView(avg){
+  const f=Q.f,s=Q.set||QDEF(),c=qCalc(f);
+  const kitsFor=(s.kits||[]).filter(k=>!k.family||String(k.family).toLowerCase()===String(Q.fam).toLowerCase()).filter(k=>!(k.models||[]).length||(k.models||[]).some(m=>Q.models.some(x=>qNorm(x)===qNorm(m)||qMatch(x,m))));
+  const inp=(k,w,ph)=>`<input type="text" data-qf="${k}" value="${esc(f[k])}" style="max-width:${w||90}px" ${ph?`placeholder="${ph}"`:''}>`;
+  const L=(no,title,body,amt)=>`<tr><td style="white-space:nowrap"><b>${no}</b> ${title}</td><td>${body}</td><td style="text-align:right;white-space:nowrap"><b>${money(amt)}</b></td></tr>`;
+  return `<div class="card" id="qForm"><h3>③ 報價預估（成本）　<span class="hint">範圍：廠內維修</span></h3>
+   <div class="row" style="margin-bottom:10px"><span class="hint">客戶</span>${inp('cust',200,'選填')}<span class="hint">工單／訊息單</span>${inp('ref',170,'選填')}</div>
+   <table class="tbl">
+   ${L('(1)','直接人工',`${inp('people',60)} 人 × ${inp('hours',70)} 小時／人 × 費率 ${inp('laborRate',90)} 元/時${avg?` <span class="hint">（歷史平均 ${avg.p} 人 × ${avg.per} 時）</span>`:''}`,c.d1)}
+   ${L('(2)','間接人工',`(1) × ${inp('indirectPct',60)} %　<details style="display:inline-block"><summary class="hint" style="cursor:pointer">建議</summary><div class="hint" style="max-width:520px">中小型維修廠（&lt; 40 人）多半不做部門分攤，直接用直接人工的單一比例，常見 15～35%，預設 25%。<br>最準的算法：間接人員（主任、排程、助理中與維修有關的部分）年薪合計 ÷ 直接工程師年薪合計。可請財會依實際薪資算一次，再到「設定」改預設值。</div></details>`,c.d2)}
+   ${L('(3)','材料',`<div><b class="hint">(a) 標準大修包</b> <select id="qKit" style="max-width:300px"><option value="">— 選擇 —</option>${kitsFor.map(k=>`<option value="${esc(k.id)}">${esc(k.name)}（${money(k.price)}）</option>`).join('')}</select>${kitsFor.length?'':' <span class="hint">沒有適用這些型號的大修包（在「設定」新增）</span>'}${qLines('kits','品項',true)}</div>
+     <div style="margin-top:6px"><b class="hint">(b) 客製化改造</b> <select id="qMod" style="max-width:300px"><option value="">— 選擇 —</option>${(s.mods||[]).map(k=>`<option value="${esc(k.id)}">${esc(k.name)}（${money(k.price)}）</option>`).join('')}</select>${qLines('mods','項目',true)}</div>
+     <div style="margin-top:6px"><b class="hint">(c) 其他材料</b> <button class="btn sm" data-act="qladd" data-k="matOther">＋ 品項</button>${qLines('matOther','品項')}</div>
+     <div class="hint">大修包 ${money(c.mk)}　客製化 ${money(c.mm)}　其他 ${money(c.mo)}</div>`,c.d3)}
+   ${L('(4)','水氣電',`${esc(f.hours)} 小時 × 費率 ${inp('utilRate',90)} 元/時`,c.d4)}
+   ${L('(5)','折攤',`${esc(f.hours)} 小時 × 費率 ${inp('deprRate',90)} 元/時`,c.d5)}
+   ${L('(6)','其他費用',`<button class="btn sm" data-act="qladd" data-k="other">＋ 品項</button>${qLines('other','品項')}`,c.d6)}
+   <tr><td colspan="2" style="text-align:right" class="hint">(1)～(6) 小計</td><td style="text-align:right">${money(c.sub)}</td></tr>
+   ${L('(7)','管銷',`小計 × ${(s.mgmtOpts||[]).map(p=>`<label style="margin-right:8px"><input type="radio" name="qmg" data-qmg="${p}" ${!f.mgmtCustom&&+f.mgmtPct===+p?'checked':''}> ${p}%</label>`).join('')}<label><input type="radio" name="qmg" data-qmg="c" ${f.mgmtCustom?'checked':''}> 自填</label> ${f.mgmtCustom?inp('mgmtPct',60)+' %':''}`,c.d7)}
+   <tr><td colspan="2" style="text-align:right;font-size:15px"><b>總成本</b></td><td style="text-align:right;font-size:17px"><b>${money(c.total)}</b></td></tr></table>
+   <div class="row" style="margin-top:10px"><input type="text" data-qf="note" value="${esc(f.note)}" placeholder="備註（選填）" style="max-width:420px">
+    <button class="btn ok" data-act="qsave">💾 儲存報價預估</button><button class="btn" data-act="qprint">🖨 列印</button><button class="btn" data-act="qresetf">重新帶入預設值</button></div>
+   <p class="hint">(4)(5) 用作業工時計算（不乘人數）。這是成本，不含利潤和稅。</p></div>`;
+}
+function qHistView(){
+  const q=(Q.hq||'').trim().toLowerCase();const L=Q.list.filter(x=>!x.deleted&&(!q||[x.id,x.cust,x.family,(x.models||[]).join(' '),x.ref,x.createdBy].join(' ').toLowerCase().includes(q)));
+  return `<div class="card"><div class="row" style="margin-bottom:8px"><input type="text" id="qhq" value="${esc(Q.hq||'')}" placeholder="搜尋編號、客戶、機種、型號" style="max-width:320px"></div>
+   <table class="tbl"><tr><th>編號</th><th>日期</th><th>機種／型號</th><th>客戶</th><th>工單／訊息單</th><th>人×時</th><th>總成本</th><th>建立</th><th></th></tr>
+   ${L.map(x=>`<tr><td>${esc(x.id)}</td><td>${String(x.createdAt||'').slice(0,10)}</td><td>${esc(x.family)} ${esc((x.models||[]).join('、'))}</td><td>${esc(x.cust||'')}</td><td>${esc(x.ref||'')}</td><td>${x.input.people}×${x.input.hours}</td><td><b>${money(x.totals.total)}</b></td><td class="hint">${esc(x.createdBy||'')}</td>
+     <td><button class="btn sm" data-act="qcopy" data-id="${esc(x.id)}">帶入</button> <button class="btn sm" data-act="qprintid" data-id="${esc(x.id)}">列印</button>${qIsAdmin()||(qWho()||{}).name===x.createdBy?` <button class="btn sm" data-act="qdel" data-id="${esc(x.id)}">刪除</button>`:''}</td></tr>`).join('')||'<tr><td colspan="9" class="hint">沒有報價。</td></tr>'}</table></div>`;
+}
+function qSetView(){
+  const s=Q.set||QDEF();const ri=(k,w)=>`<input type="text" data-qs="${k}" value="${esc(s[k])}" style="max-width:${w||110}px">`;
+  return `<div class="card"><h3>費率與比例</h3><table class="tbl" style="max-width:640px">
+   <tr><td>直接人工費率</td><td>${ri('laborRate')} 元／小時</td></tr>
+   <tr><td>間接人工預設</td><td>${ri('indirectPct',70)} % 的直接人工 <span class="hint">（建議 15～35%，見報價頁「建議」）</span></td></tr>
+   <tr><td>水氣電費率</td><td>${ri('utilRate')} 元／小時</td></tr>
+   <tr><td>折攤費率</td><td>${ri('deprRate')} 元／小時</td></tr>
+   <tr><td>管銷 % 選項</td><td><input type="text" id="qsMg" value="${esc((s.mgmtOpts||[]).join(', '))}" style="max-width:160px"> 預設 ${ri('mgmtDefault',60)} %</td></tr></table></div>
+  <div class="card"><h3>可使用報價預估的角色</h3><p class="hint">管理者一定可以；設定頁只有管理者能改。</p>
+   ${QROLES.map(([k,n])=>`<label style="margin-right:14px"><input type="checkbox" data-qrole="${k}" ${(s.roles||[]).includes(k)?'checked':''}> ${n}</label>`).join('')}</div>
+  <div class="card"><h3>標準大修包</h3><p class="hint">機種留空＝所有機種；適用型號留空＝該機種全部型號（多個用逗號分隔）。</p>
+   <table class="tbl"><tr><th>名稱</th><th>機種</th><th>適用型號</th><th>價格</th><th></th></tr>
+   ${(s.kits||[]).map((k,i)=>`<tr><td><input type="text" data-qk="kits" data-i="${i}" data-f="name" value="${esc(k.name)}"></td><td><select data-qk="kits" data-i="${i}" data-f="family"><option value="">（全部）</option>${qFams().map(f=>`<option ${f===k.family?'selected':''}>${esc(f)}</option>`).join('')}</select></td>
+     <td><input type="text" data-qk="kits" data-i="${i}" data-f="models" value="${esc((k.models||[]).join(', '))}"></td><td><input type="text" data-qk="kits" data-i="${i}" data-f="price" value="${esc(k.price)}" style="max-width:110px"></td><td><button class="btn sm" data-act="qkdel" data-k="kits" data-i="${i}">✕</button></td></tr>`).join('')}</table>
+   <button class="btn sm" data-act="qkadd" data-k="kits" style="margin-top:6px">＋ 新增大修包</button></div>
+  <div class="card"><h3>客製化改造</h3><table class="tbl"><tr><th>項目</th><th>價格</th><th></th></tr>
+   ${(s.mods||[]).map((k,i)=>`<tr><td><input type="text" data-qk="mods" data-i="${i}" data-f="name" value="${esc(k.name)}"></td><td><input type="text" data-qk="mods" data-i="${i}" data-f="price" value="${esc(k.price)}" style="max-width:110px"></td><td><button class="btn sm" data-act="qkdel" data-k="mods" data-i="${i}">✕</button></td></tr>`).join('')}</table>
+   <button class="btn sm" data-act="qkadd" data-k="mods" style="margin-top:6px">＋ 新增項目</button></div>
+  <div class="row"><button class="btn ok" data-act="qsetsave">儲存報價設定</button><span class="hint">存在「${esc(S.dirs.quote.name)}\\${QSET_FILE}」。${s.updatedAt?'上次儲存：'+fDT(s.updatedAt)+'（'+esc(s.updatedBy||'')+'）':''}</span></div>`;
+}
+
+/* ---------- 動作 ---------- */
+async function qSave(){
+  const f=Q.f,c=qCalc(f);if(!Q.models.length){toast('請先選型號',true);return}
+  if(!num(f.hours)&&!c.d3){toast('工時和材料都是 0，確定要存嗎？請先填寫',true);return}
+  try{const root=await qWritable();const qd=await root.getDirectoryHandle('quotes',{create:true});
+    const d=today().replace(/-/g,'');const used=new Set();for await(const [n] of qd.entries())used.add(n.replace(/\.json$/i,''));
+    let i=1;while(used.has(`QE-${d}-${pad(i)}`))i++;const id=`QE-${d}-${pad(i)}`;const now=new Date().toISOString();const me=(qWho()||{}).name||'管理者';
+    const o={app:'quote',ver:1,id,scope:f.scope||'ws',family:Q.fam,models:[...Q.models],cust:f.cust,ref:f.ref,note:f.note,
+      input:{people:num(f.people),hours:num(f.hours),laborRate:num(f.laborRate),indirectPct:num(f.indirectPct),kits:f.kits.map(x=>({name:x.name,price:num(x.price),qty:num(x.qty||1)})),mods:f.mods.map(x=>({name:x.name,price:num(x.price),qty:num(x.qty||1)})),matOther:f.matOther.map(x=>({name:x.name,amt:num(x.amt)})),utilRate:num(f.utilRate),deprRate:num(f.deprRate),other:f.other.map(x=>({name:x.name,amt:num(x.amt)})),mgmtPct:num(f.mgmtPct)},
+      totals:c,histAvg:f.avgUsed||null,createdAt:now,createdBy:me,updatedAt:now};
+    await qWriteJSON(qd,id+'.json',o);Q.list.unshift(o);toast('已儲存 '+id);render();
+  }catch(e){toast('儲存失敗：'+e.message,true)}
+}
+async function qDel(id){const x=Q.list.find(q=>q.id===id);if(!x||!confirm('刪除報價預估 '+id+'？（檔案保留，標記為已刪除）'))return;
+  try{const root=await qWritable();const qd=await root.getDirectoryHandle('quotes');x.deleted=true;x.deletedAt=new Date().toISOString();x.deletedBy=(qWho()||{}).name||'管理者';x.updatedAt=x.deletedAt;await qWriteJSON(qd,id+'.json',x);render();toast('已刪除')}catch(e){toast('刪除失敗：'+e.message,true)}}
+async function qSetSave(){
+  const s=Q.set;const mg=($('#qsMg').value||'').split(/[,，\s]+/).map(num).filter(n=>n>0);if(!mg.length){toast('管理 % 選項至少一個',true);return}s.mgmtOpts=mg;
+  for(const k of ['laborRate','indirectPct','utilRate','deprRate','mgmtDefault'])s[k]=num(s[k]);
+  s.kits=(s.kits||[]).filter(k=>String(k.name||'').trim()).map(k=>({...k,price:num(k.price)}));s.mods=(s.mods||[]).filter(k=>String(k.name||'').trim()).map(k=>({...k,price:num(k.price)}));
+  try{const root=await qWritable();s.updatedAt=new Date().toISOString();s.updatedBy=(qWho()||{}).name||'管理者';await qWriteJSON(root,QSET_FILE,s);Q.setExists=true;toast('報價設定已儲存');render()}catch(e){toast('儲存失敗：'+e.message,true)}
+}
+function qPrint(o){
+  const t=o.totals,i=o.input,row=(a,b,c)=>`<tr><td>${a}</td><td>${b}</td><td style="text-align:right">${money(c)}</td></tr>`,ln=L=>L.map(x=>esc(x.name)+(x.price!=null?' '+money(x.price)+'×'+x.qty:' '+money(x.amt))).join('<br>');
+  const w=window.open('','_blank');if(!w){toast('瀏覽器擋住了新視窗',true);return}
+  w.document.write(`<!doctype html><meta charset="utf-8"><title>${esc(o.id||'報價預估')}</title><style>body{font-family:"Microsoft JhengHei",sans-serif;font-size:13px;margin:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:6px;vertical-align:top}h2{margin:0 0 6px}</style>
+   <h2>報價預估（成本）${esc(o.id||'（未存檔）')}</h2><p>日期 ${String(o.createdAt||new Date().toISOString()).slice(0,10)}　機種 ${esc(o.family)}　型號 ${esc((o.models||[]).join('、'))}　客戶 ${esc(o.cust||'—')}　工單／訊息單 ${esc(o.ref||'—')}　建立 ${esc(o.createdBy||'')}</p>
+   <table><tr><th>項目</th><th>計算</th><th>金額</th></tr>${row('(1) 直接人工',`${i.people} 人 × ${i.hours} 時 × ${i.laborRate}`,t.d1)}${row('(2) 間接人工',`(1) × ${i.indirectPct}%`,t.d2)}
+   ${row('(3) 材料',(i.kits.length?'大修包：'+ln(i.kits)+'<br>':'')+(i.mods.length?'客製化改造：'+ln(i.mods)+'<br>':'')+(i.matOther.length?'其他：'+ln(i.matOther):''),t.d3)}${row('(4) 水氣電',`${i.hours} 時 × ${i.utilRate}`,t.d4)}${row('(5) 折攤',`${i.hours} 時 × ${i.deprRate}`,t.d5)}${row('(6) 其他',ln(i.other),t.d6)}
+   ${row('(7) 管銷',`小計 ${money(t.sub)} × ${i.mgmtPct}%`,t.d7)}<tr><th colspan="2" style="text-align:right">總成本</th><th style="text-align:right">${money(t.total)}</th></tr></table>${o.note?`<p>備註：${esc(o.note)}</p>`:''}<p style="color:#777">內部成本估算，不含利潤與稅；機密資料請勿外流。</p><script>print()<\/script>`);w.document.close();
+}
+function qFormSnap(){const f=Q.f;return {id:'',family:Q.fam,models:Q.models,cust:f.cust,ref:f.ref,note:f.note,createdBy:(qWho()||{}).name,input:{...f,people:num(f.people),hours:num(f.hours)},totals:qCalc(f)}}
+function qRefresh(){const y=window.scrollY;render();window.scrollTo(0,y)}
+async function qAct(a,t){
+  if(a==='qlogin')return qLogin();
+  if(a==='qlogout'){qss.del('svc_quote_who');render();return}
+  if(a==='qreload'){Q.loaded=false;render();return}
+  if(a==='qtab'){Q.tab=t.dataset.k;render();return}
+  if(a==='qmclr'){Q.models=[];Q.f=null;render();return}
+  if(a==='qresetf'){Q.f=qNewForm(qAvg(qRepHist(Q.models).filter(o=>!Q.excl[o.wo])));qRefresh();return}
+  if(a==='qladd'){Q.f[t.dataset.k].push({name:'',amt:''});qRefresh();return}
+  if(a==='qldel'){Q.f[t.dataset.k].splice(+t.dataset.i,1);qRefresh();return}
+  if(a==='qsave')return qSave();
+  if(a==='qprint')return qPrint(qFormSnap());
+  if(a==='qprintid'){const x=Q.list.find(q=>q.id===t.dataset.id);if(x)qPrint(x);return}
+  if(a==='qdel')return qDel(t.dataset.id);
+  if(a==='qcopy'){const x=Q.list.find(q=>q.id===t.dataset.id);if(!x)return;Q.fam=x.family;Q.models=[...(x.models||[])];const i=JSON.parse(JSON.stringify(x.input));
+    Q.f={scope:x.scope||'ws',cust:x.cust||'',ref:'',note:'',...i,mgmtCustom:!((Q.set||QDEF()).mgmtOpts||[]).includes(+i.mgmtPct),avgUsed:x.histAvg||null};Q.tab='new';render();toast('已帶入 '+x.id+' 的內容，可修改後另存新的一筆');return}
+  if(a==='qkadd'){const k=t.dataset.k;Q.set[k]=Q.set[k]||[];Q.set[k].push(k==='kits'?{id:'k'+Date.now().toString(36),name:'',family:'',models:[],price:0}:{id:'m'+Date.now().toString(36),name:'',price:0});render();return}
+  if(a==='qkdel'){const k=t.dataset.k;if(!confirm('刪除這一列？'))return;Q.set[k].splice(+t.dataset.i,1);render();return}
+  if(a==='qsetsave')return qSetSave();
+}
+function qInput(tg){
+  if(tg.dataset.qf){Q.f[tg.dataset.qf]=tg.value;qLive();return true}
+  if(tg.dataset.ql){const it=Q.f[tg.dataset.ql][+tg.dataset.i];if(it)it[tg.dataset.k]=tg.value;qLive();return true}
+  if(tg.dataset.qs){Q.set[tg.dataset.qs]=tg.value;return true}
+  if(tg.dataset.qk){const it=Q.set[tg.dataset.qk][+tg.dataset.i];if(it){const f=tg.dataset.f;it[f]=f==='models'?tg.value.split(/[,，、]/).map(x=>x.trim()).filter(Boolean):tg.value}return true}
+  if(tg.id==='qhq'){Q.hq=tg.value;render();const el=$('#qhq');if(el){el.focus();el.setSelectionRange(el.value.length,el.value.length)}return true}
+  return false;
+}
+/* 輸入時只更新金額，不重畫整頁（避免游標跳掉） */
+let qLiveT=0;function qLive(){clearTimeout(qLiveT);qLiveT=setTimeout(()=>{const a=document.activeElement;const sel=a&&a.dataset&&(a.dataset.qf||a.dataset.ql)?[a.dataset.qf,a.dataset.ql,a.dataset.i,a.dataset.k,a.selectionStart]:null;
+  qRefresh();if(sel){const q=sel[0]?`[data-qf="${sel[0]}"]`:`[data-ql="${sel[1]}"][data-i="${sel[2]}"][data-k="${sel[3]}"]`;const el=document.querySelector(q);if(el){el.focus();try{el.setSelectionRange(sel[4],sel[4])}catch(e){}}}},350)}
+function qChange(tg){
+  if(tg.id==='qFam'){Q.fam=tg.value;Q.models=[];Q.f=null;render();return true}
+  if(tg.dataset.qm!==undefined){const m=tg.dataset.qm;Q.models=tg.checked?[...new Set([...Q.models,m])]:Q.models.filter(x=>x!==m);
+    const avg=qAvg(qRepHist(Q.models).filter(o=>!Q.excl[o.wo]));if(!Q.f||!Q.f._touched)Q.f=Q.models.length?qNewForm(avg):null;else Q.f.avgUsed=avg;qRefresh();return true}
+  if(tg.id==='qKit'||tg.id==='qMod'){if(!tg.value)return true;const s=Q.set,L=tg.id==='qKit'?s.kits:s.mods,k=(L||[]).find(x=>x.id===tg.value);
+    if(k)Q.f[tg.id==='qKit'?'kits':'mods'].push({name:k.name,price:k.price,qty:1});Q.f._touched=true;qRefresh();return true}
+  if(tg.dataset.qmg){if(tg.dataset.qmg==='c')Q.f.mgmtCustom=true;else{Q.f.mgmtCustom=false;Q.f.mgmtPct=+tg.dataset.qmg}Q.f._touched=true;qRefresh();return true}
+  if(tg.dataset.qx){Q.excl[tg.dataset.qx]=!tg.checked;const avg=qAvg(qRepHist(Q.models).filter(o=>!Q.excl[o.wo]));if(Q.f&&!Q.f._touched){const n=qNewForm(avg);Object.assign(Q.f,{people:n.people,hours:n.hours,avgUsed:avg})}else if(Q.f)Q.f.avgUsed=avg;qRefresh();return true}
+  if(tg.dataset.qrole){const r=tg.dataset.qrole;Q.set.roles=tg.checked?[...new Set([...(Q.set.roles||[]),r])]:(Q.set.roles||[]).filter(x=>x!==r);return true}
+  if(tg.dataset.qk&&tg.tagName==='SELECT'){const it=Q.set[tg.dataset.qk][+tg.dataset.i];if(it)it[tg.dataset.f]=tg.value;return true}
+  if(tg.dataset.qf||tg.dataset.ql){if(Q.f)Q.f._touched=true;return true}
+  return false;
+}
+
 /* ---------- 部署檢查 ---------- */
 async function scanExternal(dir){
   try{const t=await (await (await dir.getFileHandle('index.html')).getFile()).text();
@@ -715,7 +984,7 @@ async function runCheck(){
   for(const s of [...AUX,...SYSB]){const d=S.dirs[s.k];
     if(MODE()==='each'&&s.k==='portal')continue;
     if(!d){rows.push([s.code+' '+s.name,MODE()==='each'?'warn':'bad',MODE()==='each'?'還沒指定資料夾：到「首頁」這張卡片按「指定資料夾」':'找不到資料夾']);continue}
-    if(s.k==='settings'){rows.push([s.code+' '+s.name,'ok',d.name]);continue}
+    if(s.k==='settings'||s.k==='quote'){rows.push([s.code+' '+s.name,'ok',d.name]);continue}
     const sc=await scanExternal(d.h);
     let lv='ok',msg=d.name;
     if(!sc.ok){lv=s.k==='portal'||MODE()==='each'?'warn':'bad';msg+=MODE()==='each'?'：資料夾內沒有 index.html（過渡期從 GitHub Pages 開啟，不影響）':'：沒有 index.html'}
@@ -757,6 +1026,7 @@ document.addEventListener('click',async e=>{
   if(t.id==='bRefresh'){if(MODE()==='each'){if(S.needGrant.length)await grantEach();else await loadAll()}else if(S.root&&S.perm==='granted')await loadAll();else if(S.root)await grantRoot();return}
   if(t.dataset.tab){if(S.tab==='settings'&&S.unlocked)readForm();S.tab=t.dataset.tab;render();return}
   const a=t.dataset.act;
+  if(/^q(login|logout|reload|tab|mclr|resetf|ladd|ldel|save|print|printid|del|copy|kadd|kdel|setsave)$/.test(a))return qAct(a,t);
   if(a==='root')return linkRoot();
   if(a==='switchroot'){if(!confirm('切換到 NAS 根目錄模式？\n\n• 共用設定.json 要先搬移（不是複製）到 NAS 的共用設定資料夾\n• 個別指定的資料夾會清除\n• 每台電腦要各自切換一次'))return;return linkRoot()}
   if(a==='grant')return grantRoot();
@@ -825,6 +1095,7 @@ document.addEventListener('click',async e=>{
 });
 document.addEventListener('input',e=>{
   const tg=e.target;
+  if(S.tab==='quote'&&qInput(tg))return;
   if(tg.id==='pq'||tg.id==='cqq'){S[tg.id]=tg.value;render();const el=document.getElementById(tg.id);if(el){el.focus();el.setSelectionRange(el.value.length,el.value.length)}return}
   if(tg.dataset.pi!==undefined&&tg.dataset.pf&&tg.type!=='checkbox'){const p=S.set.people[+tg.dataset.pi];if(p){const f=tg.dataset.pf;p[f]=f==='alias'?tg.value.split(/[,，]/).map(x=>x.trim()).filter(Boolean):tg.value}}
   if(tg.dataset.ci!==undefined&&tg.dataset.cc!==undefined){const c=S.set.customers[+tg.dataset.ci];if(c){const x=c.contacts[+tg.dataset.cc];if(x){if(tg.dataset.cp!==undefined){const p=x.phones[+tg.dataset.cp];if(p)p[tg.dataset.cx]=tg.value}else x[tg.dataset.cx]=tg.value}}}
@@ -836,6 +1107,7 @@ document.addEventListener('input',e=>{
 });
 document.addEventListener('change',e=>{
   const tg=e.target;
+  if(S.tab==='quote'&&qChange(tg))return;
   if(tg.type==='checkbox'&&tg.dataset.pi!==undefined){const p=S.set.people[+tg.dataset.pi];if(p){if(tg.dataset.pr){const r=tg.dataset.pr;p.roles=tg.checked?[...new Set([...p.roles,r])]:p.roles.filter(x=>x!==r)}else p[tg.dataset.pf]=tg.checked;S.dirty=true;const d=$('#dirty');if(d)d.textContent='　● 有未儲存的修改'}return}
   if(tg.tagName==='SELECT'&&tg.dataset.ci!==undefined&&tg.dataset.cf){const c=S.set.customers[+tg.dataset.ci];if(c){c[tg.dataset.cf]=tg.value;S.dirty=true;const d=$('#dirty');if(d)d.textContent='　● 有未儲存的修改'}return}
   if(tg.type==='checkbox'&&tg.dataset.ci!==undefined){const c=S.set.customers[+tg.dataset.ci];if(c){c[tg.dataset.cf]=tg.checked;S.dirty=true;const d=$('#dirty');if(d)d.textContent='　● 有未儲存的修改'}return}
@@ -849,6 +1121,7 @@ document.addEventListener('change',e=>{
   if(kl){const L=klaunch();L[kl]=['w','delay','port'].includes(kl)?(parseInt(e.target.value,10)||L[kl]):e.target.value;ls.set('svc_portal_kiosk_launch',L);render();return}
   if(e.target.dataset.folder){S.dirty=true;const d=$('#dirty');if(d)d.textContent='　● 有未儲存的修改'}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id&&(e.target.id.startsWith('madd-')||e.target.id==='fnew')){const b=e.target.parentNode.querySelector('[data-act]');if(b)b.click();return}
+  if(e.key==='Enter'&&e.target.id==='qPw'){qLogin();return}
   if(e.key==='Enter'&&(e.target.id==='pw1'||e.target.id==='pw2')){const b=document.querySelector('[data-act=unlock],[data-act=setpw]');if(b)b.click()}});
 window.addEventListener('beforeunload',e=>{if(S.dirty&&S.unlocked){e.preventDefault();e.returnValue=''}});
 window.addEventListener('focus',()=>{if(ready()&&!S.needGrant.length&&!S.loading&&S.tab==='home'&&Date.now()-(S.loadedAt||0)>60000)loadAll()});
