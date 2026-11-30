@@ -110,7 +110,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.20 (2026-11-30)';
+const VER='v1.21 (2026-11-30)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -777,24 +777,31 @@ function qHours(r){const tm=t=>{if(!t)return null;const[a,b]=String(t).split(':'
 /* (b) 同型號工單的實際工時 */
 function qRepHist(models){
   if(!models.length)return [];const by={};
-  qRepRecs().filter(x=>models.some(m=>qMatch(x.modelNo,m))).forEach(x=>{const w=String(x.wo).trim().toUpperCase();const o=by[w]=by[w]||{wo:w,model:x.modelNo,d1:x.date,d2:x.date,staff:new Set(),h:0,st:{}};
-    const h=qHours(x);o.h+=h;o.staff.add(x.staff);if(x.date<o.d1)o.d1=x.date;if(x.date>o.d2)o.d2=x.date;if(x.station)o.st[x.station]=(o.st[x.station]||0)+h});
-  return Object.values(by).map(o=>({...o,h:r1(o.h),n:o.staff.size,staff:[...o.staff]})).sort((a,b)=>b.d2.localeCompare(a.d2));
+  qRepRecs().filter(x=>models.some(m=>qMatch(x.modelNo,m))).forEach(x=>{const w=String(x.wo).trim().toUpperCase();const o=by[w]=by[w]||{wo:w,model:x.modelNo,d1:x.date,d2:x.date,staff:new Set(),h:0,st:{},sp:{}};
+    const h=qHours(x);o.h+=h;o.staff.add(x.staff);if(x.date<o.d1)o.d1=x.date;if(x.date>o.d2)o.d2=x.date;if(x.station){o.st[x.station]=(o.st[x.station]||0)+h;(o.sp[x.station]=o.sp[x.station]||new Set()).add(x.staff)}});
+  return Object.values(by).map(o=>({...o,h:r1(o.h),n:o.staff.size,staff:[...o.staff],sp:Object.fromEntries(Object.entries(o.sp).map(([k,v])=>[k,v.size]))})).sort((a,b)=>b.d2.localeCompare(a.d2));
 }
+/* v1.21 製程（站別）：每個製程只用「有做這個製程的工單」平均；人數＝該製程的不同人員數，工時＝每人工時（該製程人時 ÷ 人數） */
+function qStations(){const m=S.data.report&&S.data.report.data&&S.data.report.data.master;const L=(m&&Array.isArray(m.stations)&&m.stations.length?m.stations:['拆解檢查','噴砂清洗','檢整組裝','噴漆塗層','性能測試']).slice();
+  qRepRecs().forEach(x=>{if(x.station&&!L.includes(x.station))L.push(x.station)});return L}
+function qStAvg(rows){const out={};qStations().forEach(st=>{const R=rows.filter(o=>(o.st[st]||0)>0);if(!R.length)return;const n=R.length,h=R.reduce((a,o)=>a+o.st[st],0)/n,p=R.reduce((a,o)=>a+(o.sp[st]||1),0)/n;out[st]={n,h:r1(h),p:r1(p),per:r1(p?h/p:h)}});return out}
+const qMH=i=>i&&Array.isArray(i.procs)?i.procs.filter(x=>x.on).reduce((a,x)=>a+num(x.people)*num(x.hours),0):num(i&&i.people)*num(i&&i.hours);
+const qPH=i=>i&&Array.isArray(i.procs)?i.procs.filter(x=>x.on).reduce((a,x)=>a+num(x.hours),0):num(i&&i.hours);
+function qProcFill(p,a){if(a){p.people=Math.max(1,Math.round(a.p));p.hours=a.per}else{p.people=p.people||1;p.hours=p.hours||''}}
 function qAvg(rows){if(!rows.length)return null;const n=rows.length,h=rows.reduce((a,b)=>a+b.h,0)/n,p=rows.reduce((a,b)=>a+b.n,0)/n;return {n,h:r1(h),p:r1(p),per:r1(p?h/p:h)}}
 /* (a) 同型號歷史報價 */
 const qHistQuotes=models=>Q.list.filter(q=>!q.deleted&&models.some(m=>(q.models||[]).some(x=>qNorm(x)===qNorm(m)||qMatch(x,m))));
 
 /* ---------- 計算 ---------- */
 function qNewForm(avg){const s=Q.set||QDEF();
-  return {scope:'ws',cust:'',ref:'',note:'',people:avg?Math.max(1,Math.round(avg.p)):1,hours:avg?avg.per:0,laborRate:s.laborRate,indirectPct:s.indirectPct,
+  return {scope:'ws',cust:'',ref:'',note:'',procs:qStations().map(name=>({name,on:false,people:'',hours:''})),stAvg:{},laborRate:s.laborRate,indirectPct:s.indirectPct,
     kits:[],mods:[],matOther:[],utilRate:s.utilRate,deprRate:s.deprRate,other:[],mgmtPct:s.mgmtDefault,mgmtCustom:!(s.mgmtOpts||[]).includes(+s.mgmtDefault),avgUsed:avg||null}}
 function qCalc(f){
   const R=Math.round,sum=L=>L.reduce((a,b)=>a+num(b.price!=null?num(b.price)*num(b.qty||1):b.amt),0);
-  const d1=R(num(f.people)*num(f.hours)*num(f.laborRate)),d2=R(d1*num(f.indirectPct)/100);
+  const MH=qMH(f),PH=qPH(f);const d1=R(MH*num(f.laborRate)),d2=R(d1*num(f.indirectPct)/100);
   const mk=R(sum(f.kits)),mm=R(sum(f.mods)),mo=R(f.matOther.reduce((a,b)=>a+num(b.amt),0)),d3=mk+mm+mo;
-  const d4=R(num(f.hours)*num(f.utilRate)),d5=R(num(f.hours)*num(f.deprRate)),d6=R(f.other.reduce((a,b)=>a+num(b.amt),0));
-  const sub=d1+d2+d3+d4+d5+d6,d7=R(sub*num(f.mgmtPct)/100);return {d1,d2,d3,mk,mm,mo,d4,d5,d6,sub,d7,total:sub+d7};
+  const d4=R(PH*num(f.utilRate)),d5=R(PH*num(f.deprRate)),d6=R(f.other.reduce((a,b)=>a+num(b.amt),0));
+  const sub=d1+d2+d3+d4+d5+d6,d7=R(sub*num(f.mgmtPct)/100);return {MH:r1(MH),PH:r1(PH),d1,d2,d3,mk,mm,mo,d4,d5,d6,sub,d7,total:sub+d7};
 }
 
 /* ---------- 畫面 ---------- */
@@ -829,7 +836,7 @@ function qNewView(){
       ${avg?`<p style="margin:6px 0">平均：<b>${avg.p}</b> 人 × <b>${avg.per}</b> 小時／人 ＝ 總工時 <b>${avg.h}</b> 小時（${avg.n} 張工單${rep.length>avg.n?'，排除 '+(rep.length-avg.n)+' 張':''}）<br><span class="hint">還沒修完或只報了一部分的工單，取消左邊勾選就不算進平均。</span></p>`:noRep?'':'<p class="hint">報工裡沒有這些型號的工單。</p>'}
       ${rep.length?`<div style="max-height:260px;overflow:auto"><table class="tbl"><tr><th title="取消勾選的工單不算進平均（例如還沒修完、只報了一部分）">平均</th><th>工單</th><th>型號</th><th>日期</th><th>人數</th><th>總工時</th><th>各站別</th></tr>${rep.map(o=>`<tr style="${Q.excl[o.wo]?'opacity:.45':''}"><td><input type="checkbox" data-qx="${esc(o.wo)}" ${Q.excl[o.wo]?'':'checked'}></td><td>${rsl(o.wo)}</td><td>${esc(o.model)}</td><td>${o.d1===o.d2?o.d1:o.d1+'～'+o.d2.slice(5)}</td><td title="${esc(o.staff.join('、'))}">${o.n}</td><td>${o.h}</td><td class="hint">${Object.entries(o.st).map(([k,v])=>esc(k)+' '+r1(v)).join('、')}</td></tr>`).join('')}</table></div>`:''}
       <div style="margin-top:12px"><b>同型號歷史報價</b>
-      ${hq.length?`<table class="tbl"><tr><th>編號</th><th>日期</th><th>客戶</th><th>型號</th><th>人×時</th><th>直接人工</th><th>材料</th><th>總成本</th><th></th></tr>${hq.map(q=>`<tr><td>${esc(q.id)}</td><td>${String(q.createdAt||'').slice(0,10)}</td><td>${esc(q.cust||'')}</td><td>${esc((q.models||[]).join('、'))}</td><td>${q.input.people}×${q.input.hours}</td><td>${money(q.totals.d1)}</td><td>${money(q.totals.d3)}</td><td><b>${money(q.totals.total)}</b></td><td><button class="btn sm" data-act="qcopy" data-id="${esc(q.id)}">帶入</button></td></tr>`).join('')}</table>`:'<p class="hint">還沒有這些型號的報價。</p>'}</div></div>`;
+      ${hq.length?`<table class="tbl"><tr><th>編號</th><th>日期</th><th>客戶</th><th>型號</th><th>人時</th><th>直接人工</th><th>材料</th><th>總成本</th><th></th></tr>${hq.map(q=>`<tr><td>${esc(q.id)}</td><td>${String(q.createdAt||'').slice(0,10)}</td><td>${esc(q.cust||'')}</td><td>${esc((q.models||[]).join('、'))}</td><td>${r1(qMH(q.input))}</td><td>${money(q.totals.d1)}</td><td>${money(q.totals.d3)}</td><td><b>${money(q.totals.total)}</b></td><td><button class="btn sm" data-act="qcopy" data-id="${esc(q.id)}">帶入</button></td></tr>`).join('')}</table>`:'<p class="hint">還沒有這些型號的報價。</p>'}</div></div>`;
     if(!Q.f)Q.f=qNewForm(avg);
     h+=qFormView(avg);
   }
@@ -848,27 +855,33 @@ function qFormView(avg){
   return `<div class="card" id="qForm"><h3>③ 報價預估（成本）　<span class="hint">範圍：廠內維修</span></h3>
    <div class="row" style="margin-bottom:10px"><span class="hint">客戶</span>${inp('cust',200,'選填')}<span class="hint">工單／訊息單</span>${inp('ref',170,'選填')}</div>
    <table class="tbl">
-   ${L('(1)','直接人工',`${inp('people',60)} 人 × ${inp('hours',70)} 小時／人 × 費率 ${inp('laborRate',90)} 元/時${avg?` <span class="hint">（歷史平均 ${avg.p} 人 × ${avg.per} 時）</span>`:''}`,c.d1)}
+   ${L('(1)','直接人工',`<div class="hint" style="margin-bottom:4px">勾選要做的製程，會帶入歷史平均（只算有做這個製程的工單），可再修改。費率 ${inp('laborRate',90)} 元／人時</div>
+     <table class="tbl" style="width:auto"><tr><th></th><th>製程</th><th>人數</th><th>工時／人</th><th>歷史平均</th><th style="text-align:right">人時</th></tr>
+     ${f.procs.map((p,i)=>{const a=(f.stAvg||{})[p.name];return `<tr style="${p.on?'':'opacity:.55'}"><td><input type="checkbox" data-qp="${i}" ${p.on?'checked':''}></td><td>${esc(p.name)}</td>
+       <td>${p.on?`<input type="text" data-qpf="people" data-i="${i}" value="${esc(p.people)}" style="width:56px">`:''}</td><td>${p.on?`<input type="text" data-qpf="hours" data-i="${i}" value="${esc(p.hours)}" style="width:70px">`:''}</td>
+       <td class="hint">${a?`${a.p} 人 × ${a.per} 時（${a.n} 張）`:'無紀錄'}</td><td style="text-align:right">${p.on?r1(num(p.people)*num(p.hours)):''}</td></tr>`}).join('')}
+     <tr><td colspan="3" style="text-align:right" class="hint">合計</td><td><b>${c.PH}</b> 時</td><td></td><td style="text-align:right"><b>${c.MH}</b> 人時</td></tr></table>
+     <span class="hint">${c.MH} 人時 × ${esc(f.laborRate)} 元</span>`,c.d1)}
    ${L('(2)','間接人工',`(1) × ${inp('indirectPct',60)} %　<details style="display:inline-block"><summary class="hint" style="cursor:pointer">建議</summary><div class="hint" style="max-width:520px">中小型維修廠（&lt; 40 人）多半不做部門分攤，直接用直接人工的單一比例，常見 15～35%，預設 25%。<br>最準的算法：間接人員（主任、排程、助理中與維修有關的部分）年薪合計 ÷ 直接工程師年薪合計。可請財會依實際薪資算一次，再到「設定」改預設值。</div></details>`,c.d2)}
    ${L('(3)','材料',`<div><b class="hint">(a) 標準大修包</b> <select id="qKit" style="max-width:300px"><option value="">— 選擇 —</option>${kitsFor.map(k=>`<option value="${esc(k.id)}">${esc(k.name)}（${money(k.price)}）</option>`).join('')}</select>${kitsFor.length?'':' <span class="hint">沒有適用這些型號的大修包（在「設定」新增）</span>'}${qLines('kits','品項',true)}</div>
      <div style="margin-top:6px"><b class="hint">(b) 客製化改造</b> <select id="qMod" style="max-width:300px"><option value="">— 選擇 —</option>${(s.mods||[]).map(k=>`<option value="${esc(k.id)}">${esc(k.name)}（${money(k.price)}）</option>`).join('')}</select>${qLines('mods','項目',true)}</div>
      <div style="margin-top:6px"><b class="hint">(c) 其他材料</b> <button class="btn sm" data-act="qladd" data-k="matOther">＋ 品項</button>${qLines('matOther','品項')}</div>
      <div class="hint">大修包 ${money(c.mk)}　客製化 ${money(c.mm)}　其他 ${money(c.mo)}</div>`,c.d3)}
-   ${L('(4)','水氣電',`${esc(f.hours)} 小時 × 費率 ${inp('utilRate',90)} 元/時`,c.d4)}
-   ${L('(5)','折攤',`${esc(f.hours)} 小時 × 費率 ${inp('deprRate',90)} 元/時`,c.d5)}
+   ${L('(4)','水氣電',`勾選製程工時 ${c.PH} 小時 × 費率 ${inp('utilRate',90)} 元/時`,c.d4)}
+   ${L('(5)','折攤',`勾選製程工時 ${c.PH} 小時 × 費率 ${inp('deprRate',90)} 元/時`,c.d5)}
    ${L('(6)','其他費用',`<button class="btn sm" data-act="qladd" data-k="other">＋ 品項</button>${qLines('other','品項')}`,c.d6)}
    <tr><td colspan="2" style="text-align:right" class="hint">(1)～(6) 小計</td><td style="text-align:right">${money(c.sub)}</td></tr>
    ${L('(7)','管銷',`小計 × ${(s.mgmtOpts||[]).map(p=>`<label style="margin-right:8px"><input type="radio" name="qmg" data-qmg="${p}" ${!f.mgmtCustom&&+f.mgmtPct===+p?'checked':''}> ${p}%</label>`).join('')}<label><input type="radio" name="qmg" data-qmg="c" ${f.mgmtCustom?'checked':''}> 自填</label> ${f.mgmtCustom?inp('mgmtPct',60)+' %':''}`,c.d7)}
    <tr><td colspan="2" style="text-align:right;font-size:15px"><b>總成本</b></td><td style="text-align:right;font-size:17px"><b>${money(c.total)}</b></td></tr></table>
    <div class="row" style="margin-top:10px"><input type="text" data-qf="note" value="${esc(f.note)}" placeholder="備註（選填）" style="max-width:420px">
     <button class="btn ok" data-act="qsave">💾 儲存報價預估</button><button class="btn" data-act="qprint">🖨 列印</button><button class="btn" data-act="qresetf">重新帶入預設值</button></div>
-   <p class="hint">(4)(5) 用作業工時計算（不乘人數）。這是成本，不含利潤和稅。</p></div>`;
+   <p class="hint">(4)(5) 用勾選製程的工時加總（不乘人數）。這是成本，不含利潤和稅。</p></div>`;
 }
 function qHistView(){
   const q=(Q.hq||'').trim().toLowerCase();const L=Q.list.filter(x=>!x.deleted&&(!q||[x.id,x.cust,x.family,(x.models||[]).join(' '),x.ref,x.createdBy].join(' ').toLowerCase().includes(q)));
   return `<div class="card"><div class="row" style="margin-bottom:8px"><input type="text" id="qhq" value="${esc(Q.hq||'')}" placeholder="搜尋編號、客戶、機種、型號" style="max-width:320px"></div>
-   <table class="tbl"><tr><th>編號</th><th>日期</th><th>機種／型號</th><th>客戶</th><th>工單／訊息單</th><th>人×時</th><th>總成本</th><th>建立</th><th></th></tr>
-   ${L.map(x=>`<tr><td>${esc(x.id)}</td><td>${String(x.createdAt||'').slice(0,10)}</td><td>${esc(x.family)} ${esc((x.models||[]).join('、'))}</td><td>${esc(x.cust||'')}</td><td>${esc(x.ref||'')}</td><td>${x.input.people}×${x.input.hours}</td><td><b>${money(x.totals.total)}</b></td><td class="hint">${esc(x.createdBy||'')}</td>
+   <table class="tbl"><tr><th>編號</th><th>日期</th><th>機種／型號</th><th>客戶</th><th>工單／訊息單</th><th>人時</th><th>總成本</th><th>建立</th><th></th></tr>
+   ${L.map(x=>`<tr><td>${esc(x.id)}</td><td>${String(x.createdAt||'').slice(0,10)}</td><td>${esc(x.family)} ${esc((x.models||[]).join('、'))}</td><td>${esc(x.cust||'')}</td><td>${esc(x.ref||'')}</td><td>${r1(qMH(x.input))}</td><td><b>${money(x.totals.total)}</b></td><td class="hint">${esc(x.createdBy||'')}</td>
      <td><button class="btn sm" data-act="qcopy" data-id="${esc(x.id)}">帶入</button> <button class="btn sm" data-act="qprintid" data-id="${esc(x.id)}">列印</button>${qIsAdmin()||(qWho()||{}).name===x.createdBy?` <button class="btn sm" data-act="qdel" data-id="${esc(x.id)}">刪除</button>`:''}</td></tr>`).join('')||'<tr><td colspan="9" class="hint">沒有報價。</td></tr>'}</table></div>`;
 }
 function qSetView(){
@@ -895,13 +908,13 @@ function qSetView(){
 /* ---------- 動作 ---------- */
 async function qSave(){
   const f=Q.f,c=qCalc(f);if(!Q.models.length){toast('請先選型號',true);return}
-  if(!num(f.hours)&&!c.d3){toast('工時和材料都是 0，確定要存嗎？請先填寫',true);return}
+  if(!c.MH&&!c.d3){toast('還沒勾製程、也沒有材料，請先填寫',true);return}
   try{const root=await qWritable();const qd=await root.getDirectoryHandle('quotes',{create:true});
     const d=today().replace(/-/g,'');const used=new Set();for await(const [n] of qd.entries())used.add(n.replace(/\.json$/i,''));
     let i=1;while(used.has(`QE-${d}-${pad(i)}`))i++;const id=`QE-${d}-${pad(i)}`;const now=new Date().toISOString();const me=(qWho()||{}).name||'管理者';
     const o={app:'quote',ver:1,id,scope:f.scope||'ws',family:Q.fam,models:[...Q.models],cust:f.cust,ref:f.ref,note:f.note,
-      input:{people:num(f.people),hours:num(f.hours),laborRate:num(f.laborRate),indirectPct:num(f.indirectPct),kits:f.kits.map(x=>({name:x.name,price:num(x.price),qty:num(x.qty||1)})),mods:f.mods.map(x=>({name:x.name,price:num(x.price),qty:num(x.qty||1)})),matOther:f.matOther.map(x=>({name:x.name,amt:num(x.amt)})),utilRate:num(f.utilRate),deprRate:num(f.deprRate),other:f.other.map(x=>({name:x.name,amt:num(x.amt)})),mgmtPct:num(f.mgmtPct)},
-      totals:c,histAvg:f.avgUsed||null,createdAt:now,createdBy:me,updatedAt:now};
+      input:{procs:f.procs.filter(x=>x.on).map(x=>({name:x.name,on:true,people:num(x.people),hours:num(x.hours)})),laborRate:num(f.laborRate),indirectPct:num(f.indirectPct),kits:f.kits.map(x=>({name:x.name,price:num(x.price),qty:num(x.qty||1)})),mods:f.mods.map(x=>({name:x.name,price:num(x.price),qty:num(x.qty||1)})),matOther:f.matOther.map(x=>({name:x.name,amt:num(x.amt)})),utilRate:num(f.utilRate),deprRate:num(f.deprRate),other:f.other.map(x=>({name:x.name,amt:num(x.amt)})),mgmtPct:num(f.mgmtPct)},
+      totals:c,histAvg:f.stAvg||null,createdAt:now,createdBy:me,updatedAt:now};
     await qWriteJSON(qd,id+'.json',o);Q.list.unshift(o);toast('已儲存 '+id);render();
   }catch(e){toast('儲存失敗：'+e.message,true)}
 }
@@ -918,11 +931,11 @@ function qPrint(o){
   const w=window.open('','_blank');if(!w){toast('瀏覽器擋住了新視窗',true);return}
   w.document.write(`<!doctype html><meta charset="utf-8"><title>${esc(o.id||'報價預估')}</title><style>body{font-family:"Microsoft JhengHei",sans-serif;font-size:13px;margin:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #999;padding:6px;vertical-align:top}h2{margin:0 0 6px}</style>
    <h2>報價預估（成本）${esc(o.id||'（未存檔）')}</h2><p>日期 ${String(o.createdAt||new Date().toISOString()).slice(0,10)}　機種 ${esc(o.family)}　型號 ${esc((o.models||[]).join('、'))}　客戶 ${esc(o.cust||'—')}　工單／訊息單 ${esc(o.ref||'—')}　建立 ${esc(o.createdBy||'')}</p>
-   <table><tr><th>項目</th><th>計算</th><th>金額</th></tr>${row('(1) 直接人工',`${i.people} 人 × ${i.hours} 時 × ${i.laborRate}`,t.d1)}${row('(2) 間接人工',`(1) × ${i.indirectPct}%`,t.d2)}
-   ${row('(3) 材料',(i.kits.length?'大修包：'+ln(i.kits)+'<br>':'')+(i.mods.length?'客製化改造：'+ln(i.mods)+'<br>':'')+(i.matOther.length?'其他：'+ln(i.matOther):''),t.d3)}${row('(4) 水氣電',`${i.hours} 時 × ${i.utilRate}`,t.d4)}${row('(5) 折攤',`${i.hours} 時 × ${i.deprRate}`,t.d5)}${row('(6) 其他',ln(i.other),t.d6)}
+   <table><tr><th>項目</th><th>計算</th><th>金額</th></tr>${row('(1) 直接人工',(Array.isArray(i.procs)?i.procs.filter(x=>x.on).map(x=>esc(x.name)+' '+x.people+' 人 × '+x.hours+' 時').join('<br>')+'<br>':i.people+' 人 × '+i.hours+' 時<br>')+`合計 ${r1(qMH(i))} 人時 × ${i.laborRate}`,t.d1)}${row('(2) 間接人工',`(1) × ${i.indirectPct}%`,t.d2)}
+   ${row('(3) 材料',(i.kits.length?'大修包：'+ln(i.kits)+'<br>':'')+(i.mods.length?'客製化改造：'+ln(i.mods)+'<br>':'')+(i.matOther.length?'其他：'+ln(i.matOther):''),t.d3)}${row('(4) 水氣電',`${r1(qPH(i))} 時 × ${i.utilRate}`,t.d4)}${row('(5) 折攤',`${r1(qPH(i))} 時 × ${i.deprRate}`,t.d5)}${row('(6) 其他',ln(i.other),t.d6)}
    ${row('(7) 管銷',`小計 ${money(t.sub)} × ${i.mgmtPct}%`,t.d7)}<tr><th colspan="2" style="text-align:right">總成本</th><th style="text-align:right">${money(t.total)}</th></tr></table>${o.note?`<p>備註：${esc(o.note)}</p>`:''}<p style="color:#777">內部成本估算，不含利潤與稅；機密資料請勿外流。</p><script>print()<\/script>`);w.document.close();
 }
-function qFormSnap(){const f=Q.f;return {id:'',family:Q.fam,models:Q.models,cust:f.cust,ref:f.ref,note:f.note,createdBy:(qWho()||{}).name,input:{...f,people:num(f.people),hours:num(f.hours)},totals:qCalc(f)}}
+function qFormSnap(){const f=Q.f;return {id:'',family:Q.fam,models:Q.models,cust:f.cust,ref:f.ref,note:f.note,createdBy:(qWho()||{}).name,input:{...f,procs:f.procs.filter(x=>x.on)},totals:qCalc(f)}}
 function qRefresh(){const y=window.scrollY;render();window.scrollTo(0,y)}
 async function qAct(a,t){
   if(a==='qlogin')return qLogin();
@@ -930,7 +943,7 @@ async function qAct(a,t){
   if(a==='qreload'){Q.loaded=false;render();return}
   if(a==='qtab'){Q.tab=t.dataset.k;render();return}
   if(a==='qmclr'){Q.models=[];Q.f=null;render();return}
-  if(a==='qresetf'){Q.f=qNewForm(qAvg(qRepHist(Q.models).filter(o=>!Q.excl[o.wo])));qRefresh();return}
+  if(a==='qresetf'){Q.f=qNewForm(null);Q.f.stAvg=qStAvg(qRepHist(Q.models).filter(o=>!Q.excl[o.wo]));qRefresh();return}
   if(a==='qladd'){Q.f[t.dataset.k].push({name:'',amt:''});qRefresh();return}
   if(a==='qldel'){Q.f[t.dataset.k].splice(+t.dataset.i,1);qRefresh();return}
   if(a==='qsave')return qSave();
@@ -938,7 +951,8 @@ async function qAct(a,t){
   if(a==='qprintid'){const x=Q.list.find(q=>q.id===t.dataset.id);if(x)qPrint(x);return}
   if(a==='qdel')return qDel(t.dataset.id);
   if(a==='qcopy'){const x=Q.list.find(q=>q.id===t.dataset.id);if(!x)return;Q.fam=x.family;Q.models=[...(x.models||[])];const i=JSON.parse(JSON.stringify(x.input));
-    Q.f={scope:x.scope||'ws',cust:x.cust||'',ref:'',note:'',...i,mgmtCustom:!((Q.set||QDEF()).mgmtOpts||[]).includes(+i.mgmtPct),avgUsed:x.histAvg||null};Q.tab='new';render();toast('已帶入 '+x.id+' 的內容，可修改後另存新的一筆');return}
+    const base=qNewForm(null);const pr=base.procs.map(p=>{const o=(i.procs||[]).find(z=>z.name===p.name);return o?{...p,on:true,people:o.people,hours:o.hours,_m:true}:p});delete i.procs;delete i.people;delete i.hours;
+    Q.f={scope:x.scope||'ws',cust:x.cust||'',ref:'',note:'',...i,procs:pr,stAvg:qStAvg(qRepHist(Q.models).filter(o=>!Q.excl[o.wo])),_touched:true,mgmtCustom:!((Q.set||QDEF()).mgmtOpts||[]).includes(+i.mgmtPct)};Q.tab='new';render();toast('已帶入 '+x.id+' 的內容，可修改後另存新的一筆');return}
   if(a==='qkadd'){const k=t.dataset.k;Q.set[k]=Q.set[k]||[];Q.set[k].push(k==='kits'?{id:'k'+Date.now().toString(36),name:'',family:'',models:[],price:0}:{id:'m'+Date.now().toString(36),name:'',price:0});render();return}
   if(a==='qkdel'){const k=t.dataset.k;if(!confirm('刪除這一列？'))return;Q.set[k].splice(+t.dataset.i,1);render();return}
   if(a==='qsetsave')return qSetSave();
@@ -946,22 +960,25 @@ async function qAct(a,t){
 function qInput(tg){
   if(tg.dataset.qf){Q.f[tg.dataset.qf]=tg.value;qLive();return true}
   if(tg.dataset.ql){const it=Q.f[tg.dataset.ql][+tg.dataset.i];if(it)it[tg.dataset.k]=tg.value;qLive();return true}
+  if(tg.dataset.qpf){const p=Q.f.procs[+tg.dataset.i];if(p){p[tg.dataset.qpf]=tg.value;p._m=true}qLive();return true}
   if(tg.dataset.qs){Q.set[tg.dataset.qs]=tg.value;return true}
   if(tg.dataset.qk){const it=Q.set[tg.dataset.qk][+tg.dataset.i];if(it){const f=tg.dataset.f;it[f]=f==='models'?tg.value.split(/[,，、]/).map(x=>x.trim()).filter(Boolean):tg.value}return true}
   if(tg.id==='qhq'){Q.hq=tg.value;render();const el=$('#qhq');if(el){el.focus();el.setSelectionRange(el.value.length,el.value.length)}return true}
   return false;
 }
 /* 輸入時只更新金額，不重畫整頁（避免游標跳掉） */
-let qLiveT=0;function qLive(){clearTimeout(qLiveT);qLiveT=setTimeout(()=>{const a=document.activeElement;const sel=a&&a.dataset&&(a.dataset.qf||a.dataset.ql)?[a.dataset.qf,a.dataset.ql,a.dataset.i,a.dataset.k,a.selectionStart]:null;
-  qRefresh();if(sel){const q=sel[0]?`[data-qf="${sel[0]}"]`:`[data-ql="${sel[1]}"][data-i="${sel[2]}"][data-k="${sel[3]}"]`;const el=document.querySelector(q);if(el){el.focus();try{el.setSelectionRange(sel[4],sel[4])}catch(e){}}}},350)}
+let qLiveT=0;function qLive(){clearTimeout(qLiveT);qLiveT=setTimeout(()=>{const a=document.activeElement;const sel=a&&a.dataset&&(a.dataset.qf||a.dataset.ql||a.dataset.qpf)?[a.dataset.qf,a.dataset.ql,a.dataset.i,a.dataset.k,a.selectionStart,a.dataset.qpf]:null;
+  qRefresh();if(sel){const q=sel[0]?`[data-qf="${sel[0]}"]`:sel[5]?`[data-qpf="${sel[5]}"][data-i="${sel[2]}"]`:`[data-ql="${sel[1]}"][data-i="${sel[2]}"][data-k="${sel[3]}"]`;const el=document.querySelector(q);if(el){el.focus();try{el.setSelectionRange(sel[4],sel[4])}catch(e){}}}},350)}
+function qStRefresh(){const f=Q.f;f.stAvg=qStAvg(qRepHist(Q.models).filter(o=>!Q.excl[o.wo]));f.procs.forEach(p=>{if(p.on&&!p._m)qProcFill(p,f.stAvg[p.name])})}
 function qChange(tg){
   if(tg.id==='qFam'){Q.fam=tg.value;Q.models=[];Q.f=null;render();return true}
   if(tg.dataset.qm!==undefined){const m=tg.dataset.qm;Q.models=tg.checked?[...new Set([...Q.models,m])]:Q.models.filter(x=>x!==m);
-    const avg=qAvg(qRepHist(Q.models).filter(o=>!Q.excl[o.wo]));if(!Q.f||!Q.f._touched)Q.f=Q.models.length?qNewForm(avg):null;else Q.f.avgUsed=avg;qRefresh();return true}
+    if(!Q.models.length){Q.f=null;qRefresh();return true}if(!Q.f)Q.f=qNewForm(null);qStRefresh();qRefresh();return true}
   if(tg.id==='qKit'||tg.id==='qMod'){if(!tg.value)return true;const s=Q.set,L=tg.id==='qKit'?s.kits:s.mods,k=(L||[]).find(x=>x.id===tg.value);
     if(k)Q.f[tg.id==='qKit'?'kits':'mods'].push({name:k.name,price:k.price,qty:1});Q.f._touched=true;qRefresh();return true}
   if(tg.dataset.qmg){if(tg.dataset.qmg==='c')Q.f.mgmtCustom=true;else{Q.f.mgmtCustom=false;Q.f.mgmtPct=+tg.dataset.qmg}Q.f._touched=true;qRefresh();return true}
-  if(tg.dataset.qx){Q.excl[tg.dataset.qx]=!tg.checked;const avg=qAvg(qRepHist(Q.models).filter(o=>!Q.excl[o.wo]));if(Q.f&&!Q.f._touched){const n=qNewForm(avg);Object.assign(Q.f,{people:n.people,hours:n.hours,avgUsed:avg})}else if(Q.f)Q.f.avgUsed=avg;qRefresh();return true}
+  if(tg.dataset.qx){Q.excl[tg.dataset.qx]=!tg.checked;if(Q.f)qStRefresh();qRefresh();return true}
+  if(tg.dataset.qp!==undefined){const p=Q.f.procs[+tg.dataset.qp];if(p){p.on=tg.checked;p._m=false;if(p.on)qProcFill(p,(Q.f.stAvg||{})[p.name])}Q.f._touched=true;qRefresh();return true}
   if(tg.dataset.qrole){const r=tg.dataset.qrole;Q.set.roles=tg.checked?[...new Set([...(Q.set.roles||[]),r])]:(Q.set.roles||[]).filter(x=>x!==r);return true}
   if(tg.dataset.qk&&tg.tagName==='SELECT'){const it=Q.set[tg.dataset.qk][+tg.dataset.i];if(it)it[tg.dataset.f]=tg.value;return true}
   if(tg.dataset.qf||tg.dataset.ql){if(Q.f)Q.f._touched=true;return true}
