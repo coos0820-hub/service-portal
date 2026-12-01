@@ -110,7 +110,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.21 (2026-11-30)';
+const VER='v1.22 (2026-12-01)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -270,14 +270,20 @@ async function cqV2(d){
   return {name:'cq_settings.json＋cases',data:{app:'CQ',master:st.master,cases,updatedAt:upd},mod};
 }
 /* 訊息單案件系統 v2：settings.json ＋ cases/年份/FSN.json */
+const FSV2C={};
 async function fsV2(d){
   let st;try{st=JSON.parse((await (await (await d.getFileHandle('settings.json')).getFile()).text()).replace(/^\uFEFF/,''))}catch(e){return null}
   if(!st||!(st.serviceTree||st.schema))return null;
-  const y=+st.year||new Date().getFullYear(),cases={};let mod=0;
-  try{const cd=await (await d.getDirectoryHandle('cases')).getDirectoryHandle(String(y));
-    for await(const [n,h] of cd.entries()){if(h.kind!=='file'||!/\.json$/i.test(n))continue;
-      try{const f=await h.getFile();const j=JSON.parse((await f.text()).replace(/^\uFEFF/,''));if(j&&j.fsn&&!j.placeholder){cases[j.fsn]=j;mod=Math.max(mod,f.lastModified)}}catch(e){}}}catch(e){}
-  return {name:'settings.json＋cases/'+y,data:{cases,settings:st,v2:true},mod};
+  // v1.22 跨年度：今年（依當天日期，不看設定）全部＋往年未結案（同訊息單系統 v3.6）
+  const cy=new Date().getFullYear(),cases={};let mod=0;
+  const closed=j=>['結案','取消','轉系統部門'].includes(j.stage)||(!j.stage&&String(j.type||'').trim()==='此單作廢');
+  try{const root=await d.getDirectoryHandle('cases');
+    for await(const [yn,yd] of root.entries()){if(yd.kind!=='directory'||!/^\d{4}$/.test(yn))continue;const full=+yn>=cy;
+      for await(const [n,h] of yd.entries()){if(h.kind!=='file'||!/\.json$/i.test(n))continue;
+        try{const f=await h.getFile(),k=yn+'/'+n;let c=FSV2C[k];
+          if(!c||c.m!==f.lastModified){c={m:f.lastModified,j:JSON.parse((await f.text()).replace(/^\uFEFF/,''))};FSV2C[k]=c}
+          const j=c.j;if(j&&j.fsn&&!j.placeholder&&(full||!closed(j))){cases[j.fsn]=j;mod=Math.max(mod,f.lastModified)}}catch(e){}}}}catch(e){}
+  return {name:'settings.json＋cases（'+cy+' 全部＋往年未結案）',data:{cases,settings:st,v2:true},mod};
 }
 /* 逾時保護：連不到的資料夾（例如 Wi-Fi 下的內網磁碟）不會卡住整個入口 */
 const withTimeout=(p,ms,msg)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(Object.assign(new Error(msg||'逾時'),{name:'TimeoutError'})),ms))]);
