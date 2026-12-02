@@ -200,7 +200,7 @@ main{min-height:0;display:grid;gap:1vw}
 
 <script>
 'use strict';
-const VER='看板 v1.4（2026-12-02）';
+const VER='看板 v1.5（2026-12-02）';
 /* ---------- 工具 ---------- */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -361,14 +361,19 @@ async function loadFs(){
   const sf=await (await dir.getFileHandle('settings.json')).getFile();
   if(sf.lastModified!==F.setMod||!F.set){F.set=JSON.parse((await sf.text()).replace(/^﻿/,''));F.setMod=sf.lastModified}
   try{const hf=await (await dir.getFileHandle('_共用設定.json')).getFile();if(hf.lastModified!==F.shMod){const j=JSON.parse((await hf.text()).replace(/^\uFEFF/,''));F.sh=j;F.shMod=hf.lastModified}}catch(e){}
-  const y=+F.set.year||new Date().getFullYear();
+  // v1.5 跨年度：年份依當天日期（不看訊息單 settings.year，v3.6 起不再更新），今年以後全部＋往年未結案（同訊息單 v3.6、入口 v1.22）
+  const cy=new Date().getFullYear();if(!F.skip)F.skip={};
+  const closed=j=>['結案','取消','轉系統部門'].includes(j.stage)||(!j.stage&&String(j.type||'').trim()==='此單作廢');
   let cdir;try{cdir=await dir.getDirectoryHandle('cases')}catch(e){throw new Error('Field Service 資料夾裡沒有 cases 資料夾')}
   const seen=new Set();
-  for(const yy of [y,y+1]){let d;try{d=await cdir.getDirectoryHandle(String(yy))}catch(e){continue}
+  for await(const [yn,d] of cdir.entries()){if(d.kind!=='directory'||!/^\d{4}$/.test(yn))continue;const full=+yn>=cy;
     for await(const [n,h] of d.entries()){
-      if(h.kind!=='file'||!/^[A-Za-z]+\d[\w]*-\d+\.json$/.test(n))continue;const k=yy+'/'+n;seen.add(k); // v1.4 排除 OneDrive 衝突副本（…-55-電腦名.json）
+      if(h.kind!=='file'||!/^[A-Za-z]+\d[\w]*-\d+\.json$/.test(n))continue;const k=yn+'/'+n;seen.add(k); // v1.4 排除 OneDrive 衝突副本（…-55-電腦名.json）
       const f=await h.getFile();if(F.cm[k]===f.lastModified&&F.cd[k])continue;
-      try{F.cd[k]=JSON.parse((await f.text()).replace(/^﻿/,''));F.cm[k]=f.lastModified}catch(e){}
+      if(!full&&F.skip[k]===f.lastModified)continue; // 往年已結案、沒變動：不重讀
+      try{const j=JSON.parse((await f.text()).replace(/^﻿/,''));
+        if(!full&&closed(j)){F.skip[k]=f.lastModified;delete F.cd[k];delete F.cm[k];continue}
+        delete F.skip[k];F.cd[k]=j;F.cm[k]=f.lastModified}catch(e){}
     }}
   for(const k of Object.keys(F.cd))if(!seen.has(k)){delete F.cd[k];delete F.cm[k]}
 }
