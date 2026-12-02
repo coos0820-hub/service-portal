@@ -110,7 +110,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.22 (2026-12-01)';
+const VER='v1.23 (2026-12-02)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -139,7 +139,10 @@ const AUX=[{k:'portal',name:'入口網站',code:'00',match:/入口|portal/i},{k:
 const DEF_FAMILIES=["R5","Mink","COBRA","Seco","Dolphin","Panda","Puma","Samos","Fossa","Huckepack","其他品牌"];
 const DEF_SET=()=>({app:'shared-settings',ver:1,families:[...DEF_FAMILIES],
   formats:{wo:{example:'',pattern:'',note:''},fsn:{example:'',pattern:'',note:''}},
-  folders:{},links:{},stations:[],shifts:{},breaks:{},rsEngineers:[],salesOut:[],salesIn:[],people:[],customers:[],segments:[],models:{},adminHash:'',updatedAt:'',updatedBy:''});
+  folders:{},links:{},stations:[],shifts:{},breaks:{},rsEngineers:[],salesOut:[],salesIn:[],people:[],customers:[],segments:[],models:{},holidays:[],sla:{pickup:7,inspect:5,inspectWarn:3,repair:7},adminHash:'',updatedAt:'',updatedBy:''});
+/* v1.23 時效承諾與國定假日（各系統算工作天用；週六日一律不算） */
+const SLA_DEF={pickup:7,inspect:5,inspectWarn:3,repair:7};
+const HOL_PRESET=['2026-12-25 行憲紀念日','2027-01-01 開國紀念日','2027-02-04 小年夜','2027-02-05 除夕','2027-02-08 春節初三','2027-02-09 春節補假','2027-02-10 春節補假','2027-03-01 和平紀念日補假','2027-04-05 清明節','2027-04-06 兒童節補假','2027-04-30 勞動節補假','2027-06-09 端午節','2027-09-15 中秋節','2027-09-28 教師節','2027-10-11 國慶日補假','2027-10-25 臺灣光復節','2027-12-24 行憲紀念日補假','2027-12-31 開國紀念日補假'];
 /* 共用人員角色（各系統依角色取用名單） */
 const PROLES=[['eng','FS 工程師'],['chief','主任'],['rs','Repair Shop 工程師'],['rsSched','Repair Shop 排程'],['salesOut','外勤業務'],['salesIn','內勤業務'],['viewer','檢視者']];
 const normPerson=x=>Object.assign({name:'',en:'',title:'',alias:[],code:'',roles:[],active:true,pin:''},x||{});
@@ -157,7 +160,7 @@ function contactsOf(c){if(c&&Array.isArray(c.contacts)&&c.contacts.length)return
 function custSync(c){const L=(Array.isArray(c.contacts)?c.contacts:contactsOf(c)).map(x=>({name:String(x.name||'').trim(),title:String(x.title||'').trim(),phones:(x.phones||[]).filter(p=>p&&p.v&&String(p.v).trim()).map(p=>({t:p.t||'電話',v:String(p.v).trim()}))})).filter(x=>x.name||x.phones.length);
   c.contacts=L;c.contact=L[0]?L[0].name:'';c.phones=L[0]?L[0].phones:[];c.phone=phoneStr(c.phones);return c}
 const samePh=(a,b)=>phoneStr(a)===phoneStr(b);
-const normCust=x=>{const c=Object.assign({name:'',alias:[],contact:'',phone:'',phones:[],contacts:[],addr:'',area:'',segment:'',photo:false,km:null,min:null},x||{});c.contacts=contactsOf(c);if(!c.contacts.length)c.contacts=[{name:'',title:'',phones:phonesOf({})}];return c};
+const normCust=x=>{const c=Object.assign({name:'',alias:[],contact:'',phone:'',phones:[],contacts:[],addr:'',area:'',segment:'',photo:false,sla:false,km:null,min:null},x||{});c.contacts=contactsOf(c);if(!c.contacts.length)c.contacts=[{name:'',title:'',phones:phonesOf({})}];return c};
 const segLabel=(st,code)=>{const s=(st.segments||[]).find(x=>String(x.code)===String(code));return s?s.code+' '+s.name:(code||'')};
 /* PIN 雜湊與訊息單系統相同（舊 PIN 可直接沿用） */
 async function pinHash(v){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('fsd:pin:'+v));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
@@ -305,7 +308,7 @@ function normSet(j){const d=DEF_SET();j=Object.assign(d,j);j.formats=Object.assi
   for(const k of ['wo','fsn'])j.formats[k]=Object.assign({example:'',pattern:'',note:''},j.formats[k]||{});
   if(!Array.isArray(j.families))j.families=[...DEF_FAMILIES];j.folders=j.folders||{};j.links=j.links||{};
   for(const k of ['stations','rsEngineers','salesOut','salesIn','people','customers','segments'])if(!Array.isArray(j[k]))j[k]=[];
-  j.people=j.people.map(normPerson);j.customers=j.customers.map(normCust);if(!j.models||typeof j.models!=='object')j.models={};for(const k of ['shifts','breaks'])if(!j[k]||typeof j[k]!=='object')j[k]={};return j}
+  j.people=j.people.map(normPerson);j.customers=j.customers.map(normCust);if(!Array.isArray(j.holidays))j.holidays=[];j.sla=Object.assign({},SLA_DEF,j.sla||{});if(!j.models||typeof j.models!=='object')j.models={};for(const k of ['shifts','breaks'])if(!j[k]||typeof j[k]!=='object')j[k]={};return j}
 
 async function loadAll(){
   if(S.loading||!ready())return;S.loading=true;setStat('讀取中…');
@@ -507,8 +510,8 @@ function vSettings(){
       <input type="password" id="pw1" placeholder="管理密碼" style="margin-bottom:8px">${first?'<input type="password" id="pw2" placeholder="再輸入一次" style="margin-bottom:8px">':''}
       <button class="btn pri" data-act="${first?'setpw':'unlock'}">${first?'設定並進入':'解鎖'}</button></div>`}
   const st=S.set;S.stab=S.stab||'gen';
-  const TABS=[['gen','一般'],['people','人員'],['cust','客戶'],['seg','Segment'],['models','機種／型號'],['shop','廠內（站別／時段）'],['import','匯入']];
-  const body=S.stab==='people'?vPeople(st):S.stab==='cust'?vCust(st):S.stab==='seg'?vSeg(st):S.stab==='models'?vModels(st):S.stab==='shop'?vSharedCard(st):S.stab==='import'?vImport(st):vGeneral(st);
+  const TABS=[['gen','一般'],['people','人員'],['cust','客戶'],['seg','Segment'],['models','機種／型號'],['shop','廠內（站別／時段）'],['sla','時效／假日'],['import','匯入']];
+  const body=S.stab==='people'?vPeople(st):S.stab==='cust'?vCust(st):S.stab==='seg'?vSeg(st):S.stab==='models'?vModels(st):S.stab==='shop'?vSharedCard(st):S.stab==='sla'?vSla(st):S.stab==='import'?vImport(st):vGeneral(st);
   return `${S.setExists?'':'<div class="banner">共用設定檔還沒建立，下面是預設值；按「儲存」後會在共用設定資料夾建立「'+SETFILE+'」。</div>'}
   <p class="hint" style="margin:0 0 8px">共用設定檔位置：「${esc(S.dirs.settings.name)}」資料夾的 ${SETFILE}。人員、客戶、機種／型號由這裡統一維護，各系統只讀取（中繼約 5 分鐘內同步到各系統）。</p>
   <div class="row" style="margin-bottom:12px"><button class="btn ok" data-act="save">儲存共用設定</button><button class="btn" data-act="reload">放棄修改</button><button class="btn" data-act="lock">上鎖</button>
@@ -556,14 +559,28 @@ function vCust(st){
     <label class="w4">地址<input type="text" data-ci="${i}" data-cf="addr" value="${esc(c.addr)}"></label>
     <label class="w2">預設 Segment<select data-ci="${i}" data-cf="segment"><option value="">—</option>${(st.segments||[]).map(x=>`<option value="${esc(x.code)}" ${String(x.code)===String(c.segment)?'selected':''}>${esc(x.code)} ${esc(x.name)}</option>`).join('')}${c.segment&&!(st.segments||[]).some(x=>String(x.code)===String(c.segment))?`<option selected value="${esc(c.segment)}">${esc(c.segment)}（不在清單）</option>`:''}</select></label>
     <label class="w2" style="flex-direction:row;align-items:center;gap:6px;margin-top:16px"><input type="checkbox" data-ci="${i}" data-cf="photo" ${c.photo?'checked':''}>預設需要照片報告</label>
+    <label class="w2" style="flex-direction:row;align-items:center;gap:6px;margin-top:16px" title="天數在「時效／假日」頁設定"><input type="checkbox" data-ci="${i}" data-cf="sla" ${c.sla?'checked':''}>⏱ 時效承諾（${(st.sla||SLA_DEF).pickup}／${(st.sla||SLA_DEF).inspect}／${(st.sla||SLA_DEF).repair} 個工作天）</label>
     <label>地區<input type="text" data-ci="${i}" data-cf="area" value="${esc(c.area)}"></label><label>單程 km<input type="text" data-ci="${i}" data-cf="km" value="${c.km==null?'':c.km}"></label><label>單程分鐘<input type="text" data-ci="${i}" data-cf="min" value="${c.min==null?'':c.min}"></label>
     <div style="display:flex;align-items:flex-end;gap:6px"><button class="btn sm" data-act="ctog" data-i="${i}">收合</button><button class="btn sm" data-act="cdel" data-i="${i}">刪除客戶</button></div></div>`;
-  const row=({c,i})=>{const o=!!S.cOpen[i];return `<div class="${o?'open':''}"><div class="cr" data-act="ctog" data-i="${i}"><span class="tw">▶</span><span class="nm">${esc(c.name||'（未命名）')}</span><span class="mt">${esc([c.contacts.map(x=>x.name).filter(Boolean).join('、'),c.km!=null?c.km+' km':'',c.addr].filter(Boolean).join('　·　'))}</span></div>${o?ed(c,i):''}</div>`};
+  const row=({c,i})=>{const o=!!S.cOpen[i];return `<div class="${o?'open':''}"><div class="cr" data-act="ctog" data-i="${i}"><span class="tw">▶</span><span class="nm">${esc(c.name||'（未命名）')}${c.sla?' <span title="時效承諾">⏱</span>':''}</span><span class="mt">${esc([c.contacts.map(x=>x.name).filter(Boolean).join('、'),c.km!=null?c.km+' km':'',c.addr].filter(Boolean).join('　·　'))}</span></div>${o?ed(c,i):''}</div>`};
   return `<div class="card"><h3>客戶（${st.customers.length}）</h3>
    <p class="hint">訊息單系統、車輛調度等系統的客戶下拉選單、預設地址與里程都讀這份。依「區域」分組；點組名展開，點客戶開啟編輯。</p>
    <div class="row" style="margin-bottom:8px"><input type="text" id="cqq" placeholder="搜尋客戶／區域／聯絡人／地址" value="${esc(S.cqq||'')}" style="max-width:280px"><button class="btn sm" data-act="cadd">＋ 新增客戶</button>
     <button class="btn sm" data-act="cgall" data-v="1">全部展開</button><button class="btn sm" data-act="cgall" data-v="0">全部收合</button>${q?`<span class="hint">找到 ${all.length} 筆</span>`:''}</div>
    <div class="fold">${keys.length?keys.map(g=>`<div class="fg ${isOpen(g)?'open':''}"><div class="fh" data-act="cgtog" data-g="${esc(g)}"><span class="tw">▶</span>${esc(g)}<span class="cnt">${groups[g].length} 家</span></div>${isOpen(g)?groups[g].map(row).join(''):''}</div>`).join(''):'<div class="hint" style="padding:12px">沒有資料。可以到「匯入」頁從訊息單系統匯入。</div>'}</div></div>`;
+}
+function vSla(st){const x=Object.assign({},SLA_DEF,st.sla||{});const on=st.customers.filter(c=>c.sla);
+  const hl=(st.holidays||[]).map(h=>typeof h==='string'?h:(h.d+(h.n?' '+h.n:'')));
+  return `<div class="card"><h3>時效承諾</h3><p class="hint">在「客戶」頁勾選「時效承諾」的客戶套用以下期限（工作天＝扣掉週六日和下面的國定假日）。訊息單系統、Repair Shop 會顯示剩幾個工作天、快到期或超過時提示。</p>
+   <div class="row" style="flex-wrap:wrap;gap:14px">
+    <label class="fld" style="max-width:220px"><span>① 開單後幾個工作天內前往（訊息單）</span><input type="number" id="slaP" min="1" max="60" value="${x.pickup}"></label>
+    <label class="fld" style="max-width:220px"><span>② 收貨後幾個工作天內出拆檢報告＋報價（Repair Shop）</span><input type="number" id="slaI" min="1" max="60" value="${x.inspect}"></label>
+    <label class="fld" style="max-width:220px"><span>② 第幾個工作天開始提醒</span><input type="number" id="slaIW" min="1" max="60" value="${x.inspectWarn}"></label>
+    <label class="fld" style="max-width:220px"><span>③ 業務同意後幾個工作天內修好（一般零件，Repair Shop）</span><input type="number" id="slaR" min="1" max="60" value="${x.repair}"></label></div>
+   <p class="hint">目前勾選的客戶（${on.length}）：${on.map(c=>esc(c.name)).join('、')||'（尚未勾選）'}</p></div>
+  <div class="card"><h3>國定假日（${hl.length} 天）</h3><p class="hint">每行一天，格式「2027-01-01 元旦」（名稱可省略）。只要填<b>週一到週五</b>的放假日（含補假）；週六日本來就不算工作天。公司另有規定（例如補班、公司休假）也在這裡調整。</p>
+   <div class="row" style="margin-bottom:6px"><button class="btn sm" data-act="holpre">帶入 2026-12／2027 政府行事曆（${HOL_PRESET.length} 天）</button><span class="hint">只會加入還沒有的日期</span></div>
+   <textarea id="holT" rows="16" style="width:100%;font-family:Consolas,monospace;font-size:13px">${esc(hl.join('\n'))}</textarea></div>`;
 }
 function vSeg(st){
   return `<div class="card"><h3>Segment（行業別，${(st.segments||[]).length} 項）</h3><p class="hint">每行「代碼 名稱」，例如「10 Semiconductor 半導體」。訊息單系統開單、客戶預設 Segment 都讀這份；FSN 會用到代碼，已使用的代碼請勿修改。</p>
@@ -671,6 +688,11 @@ function familySources(){
 }
 function readForm(){
   const ok=readShared();
+  const holT=$('#holT');if(holT){const L=[],bad=[];holT.value.split('\n').map(l=>l.trim()).filter(Boolean).forEach(l=>{const m=l.match(/^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})\s*(.*)$/);if(!m){bad.push(l);return}L.push({d:m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0'),n:m[4].trim()})});
+    if(bad.length){toast('假日格式錯誤：'+bad.slice(0,3).join('、')+'（例：2027-01-01 元旦）',true);return false}
+    const seen=new Set();S.set.holidays=L.filter(h=>!seen.has(h.d)&&seen.add(h.d)).sort((a,b)=>a.d.localeCompare(b.d));
+    const nv=id=>{const v=Math.round(+$(id).value);return v>=1&&v<=60?v:null};const p=nv('#slaP'),i=nv('#slaI'),w=nv('#slaIW'),r=nv('#slaR');
+    if(!p||!i||!w||!r){toast('時效天數請填 1～60',true);return false}S.set.sla={pickup:p,inspect:i,inspectWarn:Math.min(w,i),repair:r}}
   const sgt=$('#segT');if(sgt)S.set.segments=sgt.value.split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const m=l.match(/^(\S+)\s*(.*)$/);return {code:m[1],name:m[2]}});
   const st=S.set;const mt=$('#models');if(mt){const fams=[],mods={};
     for(const l of mt.value.split('\n')){const t=l.trim();if(!t)continue;const i=t.search(/[:：]/);const f=(i<0?t:t.slice(0,i)).trim();if(!f)continue;
@@ -1075,6 +1097,7 @@ document.addEventListener('click',async e=>{
     const h=getHome();const k='x'+Date.now().toString(36);h.custom=[...(h.custom||[]),{k,name,link,desc:$('#hDesc').value.trim(),color:$('#hColor').value}];h.order=[...SYS.map(x=>x.k),k];setHome(h);buildSys();render();toast('已新增');return}
   if(a==='save')return saveSet();
   if(a==='stab'){if(readForm()===false)return;S.stab=t.dataset.k;render();return}
+  if(a==='holpre'){const ta=$('#holT');if(!ta)return;const have=new Set(ta.value.split('\n').map(l=>l.trim().slice(0,10)));const add=HOL_PRESET.filter(l=>!have.has(l.slice(0,10)));ta.value=[...ta.value.split('\n').map(l=>l.trim()).filter(Boolean),...add].sort().join('\n');S.dirty=true;const d=$('#dirty');if(d)d.textContent='　● 有未儲存的修改';toast(add.length?'已加入 '+add.length+' 天，記得按「儲存共用設定」':'都已經有了');return}
   if(a==='padd'){S.set.people.unshift(normPerson({}));S.pq='';S.dirty=true;render();const el=document.querySelector('[data-pi="0"][data-pf="name"]');if(el)el.focus();return}
   if(a==='pdel'){const p=S.set.people[+t.dataset.i];if(p&&confirm('刪除人員「'+(p.name||'（未命名）')+'」？\n建議改為取消「啟用」，保留歷史紀錄的名稱。')){S.set.people.splice(+t.dataset.i,1);S.dirty=true;render()}return}
   if(a==='ppin'){const p=S.set.people[+t.dataset.i];if(!p)return;const v1=prompt('設定「'+p.name+'」的 PIN（4～8 位數字）');if(v1===null)return;if(!/^\d{4,8}$/.test(v1)){toast('PIN 要 4～8 位數字',true);return}
