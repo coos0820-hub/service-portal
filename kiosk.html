@@ -164,6 +164,9 @@ main{min-height:0;display:grid;gap:1vw}
 .rsg td{border-bottom:1px solid var(--ln);border-right:1px solid var(--ln);vertical-align:top;padding:.3em}
 .rsg td.nm{font-size:1.3em;font-weight:700;white-space:nowrap;vertical-align:middle;border-right:0}
 .rsg th.td,.rsg td.td{background:var(--today)}
+.rc.fsout{background:transparent;border:.12em dashed #2a78d6;color:#1c4f86}.rc.fsout b{color:#1c4f86}
+.rsb{display:inline-block;font-size:.6em;font-weight:700;color:#fff;background:#5b6b7f;border-radius:.25em;padding:0 .3em;margin-left:.3em;vertical-align:middle}
+.ihb{display:inline-block;font-size:.8em;font-weight:700;color:#8a5a00;background:#fff3d6;border:1px solid #f0c66e;border-radius:.25em;padding:0 .25em;margin-right:.25em}
 .rsg.sm{font-size:.85em}
 .rc{position:relative;border-radius:.35em;padding:.3em .55em;margin-bottom:.3em;background:var(--c);color:#fff;overflow:hidden}
 .rc b{display:block;font-size:1.2em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -197,7 +200,7 @@ main{min-height:0;display:grid;gap:1vw}
 
 <script>
 'use strict';
-const VER='看板 v1.3.2（2026-11-06）';
+const VER='看板 v1.4（2026-12-02）';
 /* ---------- 工具 ---------- */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -269,7 +272,7 @@ const DEMO=P.get('demo')==='1';
 const SRC_URL=P.get('src')||'';
 
 /* ---------- 狀態 ---------- */
-const S={vi:0,src:null,dir:null,rep:{fh:null,mod:0,data:null},rsd:{fh:null,mod:0,data:null},fs:{set:null,setMod:0,cd:{},cm:{}},okAt:0,err:'',busy:false,started:false};
+const S={vi:0,src:null,dir:null,rep:{fh:null,mod:0,data:null},rsd:{fh:null,mod:0,data:null},fs:{set:null,setMod:0,cd:{},cm:{},sh:null},rsfs:{dir:null,cd:{},cm:{},err:''},okAt:0,err:'',busy:false,started:false};
 const curView=()=>C.views[S.vi%C.views.length];
 
 /* ---------- 資料夾存取（與入口網站共用 IndexedDB） ---------- */
@@ -333,21 +336,37 @@ async function loadReport(){
   const hit=await findReport(S.dir,2);if(!hit)throw new Error('找不到報工共用檔（報工_shared.json）');
   Object.assign(R,hit);
 }
+async function loadRsFs(){
+  const F=S.rsfs;if(!S.src||!S.src.h)return;
+  try{if(!F.dir){for await(const [n,x] of S.src.h.entries()){if(x.kind!=='directory'||!RX.fs.test(n))continue;try{await x.getDirectoryHandle('cases');await x.getFileHandle('settings.json');F.dir=x;break}catch(e){}}}
+    if(!F.dir){F.err='找不到 30_FieldService';return}
+    const cdir=await F.dir.getDirectoryHandle('cases');const y=+today().slice(0,4);const seen=new Set();
+    for(const yy of [y-1,y,y+1]){let d;try{d=await cdir.getDirectoryHandle(String(yy))}catch(e){continue}
+      for await(const [n,h] of d.entries()){if(h.kind!=='file'||!/^[A-Za-z]+\d[\w]*-\d+\.json$/.test(n))continue;const k=yy+'/'+n;seen.add(k);
+        const f=await h.getFile();if(F.cm[k]===f.lastModified&&F.cd[k])continue;try{F.cd[k]=JSON.parse((await f.text()).replace(/^﻿/,''));F.cm[k]=f.lastModified}catch(e){}}}
+    for(const k of Object.keys(F.cd))if(!seen.has(k)){delete F.cd[k];delete F.cm[k]}F.err='';
+  }catch(e){F.err=e.message}
+}
+function rsFsOn(d,staff){return fsCases(S.rsfs.cd).filter(c=>live(c)&&c.stage!=='待安排'&&c.staff.includes(staff)&&onDay(c,d))}
+function rsFsCard(c,d){const ih=c.r&&c.r.signal&&c.r.signal.kind==='廠內維修';const h=halfOf(c,d)||'全天';
+  return `<div class="rc fsout"><b>${ih?'🏭 FS 廠內維修':'🚐 外出 FS'}</b><span>${esc(c.sc)}・${h}</span></div>`}
 async function loadRs(){
   const R=S.rsd;const fh=R.fh||await S.dir.getFileHandle('rs_kiosk.json');const f=await fh.getFile();
   if(f.lastModified===R.mod&&R.data)return;const d=await parseAny(await f.text());
   if(!d||d.app!=='repair-shop-kiosk')throw new Error('rs_kiosk.json 內容不正確');R.fh=fh;R.data=d;R.mod=f.lastModified;
 }
+const _loadRs0=loadRs;loadRs=async function(){await _loadRs0();await loadRsFs()};
 async function loadFs(){
   const F=S.fs,dir=S.dir;
   const sf=await (await dir.getFileHandle('settings.json')).getFile();
   if(sf.lastModified!==F.setMod||!F.set){F.set=JSON.parse((await sf.text()).replace(/^﻿/,''));F.setMod=sf.lastModified}
+  try{const hf=await (await dir.getFileHandle('_共用設定.json')).getFile();if(hf.lastModified!==F.shMod){const j=JSON.parse((await hf.text()).replace(/^\uFEFF/,''));F.sh=j;F.shMod=hf.lastModified}}catch(e){}
   const y=+F.set.year||new Date().getFullYear();
   let cdir;try{cdir=await dir.getDirectoryHandle('cases')}catch(e){throw new Error('Field Service 資料夾裡沒有 cases 資料夾')}
   const seen=new Set();
   for(const yy of [y,y+1]){let d;try{d=await cdir.getDirectoryHandle(String(yy))}catch(e){continue}
     for await(const [n,h] of d.entries()){
-      if(h.kind!=='file'||!n.endsWith('.json'))continue;const k=yy+'/'+n;seen.add(k);
+      if(h.kind!=='file'||!/^[A-Za-z]+\d[\w]*-\d+\.json$/.test(n))continue;const k=yy+'/'+n;seen.add(k); // v1.4 排除 OneDrive 衝突副本（…-55-電腦名.json）
       const f=await h.getFile();if(F.cm[k]===f.lastModified&&F.cd[k])continue;
       try{F.cd[k]=JSON.parse((await f.text()).replace(/^﻿/,''));F.cm[k]=f.lastModified}catch(e){}
     }}
@@ -530,9 +549,9 @@ function repMonth(m){
 /* 逾期判定：跟訊息單系統「設定 → 一般 → 逾期判定」相同（排程結束後寬限 N 天，可只算工作天） */
 function fsDue(end){const st=S.fs.set||{},n=Math.max(0,+(st.lateDays??0)||0);if(!n)return end;
   if(!st.lateWorkdays)return addD(end,n);let d=end,k=0;while(k<n){d=addD(d,1);const w=parseD(d).getDay();if(w!==0&&w!==6)k++}return d}
-function fsCases(){
+function fsCases(cd){
   const t=today();
-  return Object.values(S.fs.cd).filter(r=>r&&r.fsn&&!r.placeholder).map(r=>{
+  return Object.values(cd||S.fs.cd).filter(r=>r&&r.fsn&&!r.placeholder).map(r=>{
     const type=String(r.type||'').replace('廠内','廠內').trim();
     const c={fsn:r.fsn,cust:r.cust||'',sc:shortCust(r.cust)||r.fsn,type,r,addr:r.addr||''};
     c.stage=r.stage||(type==='此單作廢'?'取消':'待安排');
@@ -551,13 +570,21 @@ const slotOf=(c,d)=>(c.slots||[]).find(x=>x.d===d);
 const halfOf=(c,d)=>{const x=d&&slotOf(c,d);return x&&!(x.am&&x.pm)?(x.am?'上午':'下午'):''};
 const slotRank=(c,d)=>{const x=slotOf(c,d);return !x||x.am&&x.pm?1:x.am?0:2};
 const onDay=(c,d)=>!!slotOf(c,d);
-const fsStaff=()=>((S.fs.set&&S.fs.set.staff)||[]).filter(s=>s&&s.name&&s.active!==false).map(s=>s.name);
+/* v1.4 Repair Shop 工程師：共用設定角色 rs（或訊息單設定 grp:'rs'）；只有排到訊息單時才出現在看板，名字旁標 RS */
+function rsNames(){const o=new Set();const sh=S.fs.sh;((sh&&sh.people)||[]).forEach(p=>{const r=p.roles||[];if(p&&p.name&&r.includes('rs')&&!r.includes('eng')&&!r.includes('chief'))o.add(p.name)});((S.fs.set&&S.fs.set.staff)||[]).forEach(s=>{if(s&&s.grp==='rs')o.add(s.name)});return o}
+const fsStaff=()=>{const rs=rsNames();return ((S.fs.set&&S.fs.set.staff)||[]).filter(s=>s&&s.name&&s.active!==false&&!rs.has(s.name)).map(s=>s.name)};
+/* 列出的人員：FS 工程師（day＝只列有案件的；week＝全部）＋有案件的 Repair Shop 工程師＋案件裡出現但不在名單的人 */
+function fsRows(list,allFs){const fs=fsStaff(),rs=rsNames(),who=new Set(list.flatMap(c=>c.staff));
+  const rows=[...fs.filter(s=>allFs||who.has(s))];[...rs].filter(s=>who.has(s)&&!rows.includes(s)).forEach(s=>rows.push(s));
+  [...who].filter(s=>s&&!rows.includes(s)&&s!=='外包').forEach(s=>rows.push(s));if(who.has('外包')&&!rows.includes('外包'))rows.push('外包');return rows}
+const nmTag=s=>rsNames().has(s)?'<span class="rsb">RS</span>':'';
+const ihTag=c=>c.r&&c.r.signal&&c.r.signal.kind==='廠內維修'?'<span class="ihb">廠內</span>':'';
 const live=c=>c.stage!=='取消'&&c.stage!=='轉系統部門';
 function custArea(name){const cs=(S.fs.set&&S.fs.set.customers)||[];const c=cs.find(x=>x.name===name);return c&&(c.area||'')}
 function timeTxt(c){const r=c.r;return (r.tStart?r.tStart+(r.tEnd?'–'+r.tEnd:''):'')}
 function chip(c,showStaff,day){const cls=fsCls(c),bd=fsBadge(c);
   const sub=[halfOf(c,day),c.type,timeTxt(c),c.r.vehicle,showStaff?(c.staff.join('、')||'未指派'):''].filter(Boolean).join('・');
-  return `<div class="chip ${cls}${bd?' bdg':''}" style="--c:${fsTC(c.type)}">${bd?`<i class="bd">${bd}</i>`:''}<b>${esc(c.sc)}</b><span>${esc(sub)}</span></div>`}
+  return `<div class="chip ${cls}${bd?' bdg':''}" style="--c:${fsTC(c.type)}">${bd?`<i class="bd">${bd}</i>`:''}<b>${ihTag(c)?'🏭 ':''}${esc(c.sc)}</b><span>${esc(sub)}</span></div>`}
 function fsKpis(cs){
   const t=today(),ws=mondayOf(t),we=addD(ws,6);
   const pend=cs.filter(c=>c.stage==='待安排'),maxW=Math.max(0,...pend.map(c=>c.wait||0));
@@ -584,11 +611,11 @@ function renderFs(v){
 function nextWorkDay(cs,t){let d=addD(t,1);for(let i=0;i<7;i++){if(!isWE(d)||cs.some(c=>live(c)&&onDay(c,d)))return d;d=addD(d,1)}return addD(t,1)}
 function fsDay(m,cs){
   const t=today(),td=cs.filter(c=>live(c)&&onDay(c,t));
-  const staff=fsStaff();const rows=[...staff.filter(s=>td.some(c=>c.staff.includes(s)))];
+  const staff=fsStaff();const rows=fsRows(td,false);
   const un=td.filter(c=>!c.staff.length);const idle=staff.filter(s=>!rows.includes(s));
   const card=c=>{const a=custArea(c.cust);const dn=c.days>1?`第 ${diffD(c.date,t)+1} 天／共 ${c.days} 天`:halfOf(c,t);
-    return `<div class="card ${fsCls(c)}${fsBadge(c)?' bdg':''}" style="--c:${fsTC(c.type)}">${fsBadge(c)?`<i class="bd">${fsBadge(c)}</i>`:''}<b>${esc(c.sc)}</b><div class="m">${[c.type,timeTxt(c),c.r.vehicle?'🚐 '+c.r.vehicle:'',a?'📍'+a:'',dn,c.staff.length>1?'同行 '+c.staff.length+' 人':''].filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join('')}</div></div>`};
-  let h=rows.map(s=>`<div class="dr"><div class="nm">${esc(s)}</div><div class="cards">${td.filter(c=>c.staff.includes(s)).map(card).join('')}</div></div>`).join('');
+    return `<div class="card ${fsCls(c)}${fsBadge(c)?' bdg':''}" style="--c:${fsTC(c.type)}">${fsBadge(c)?`<i class="bd">${fsBadge(c)}</i>`:''}<b>${ihTag(c)}${esc(c.sc)}</b><div class="m">${[c.type,timeTxt(c),c.r.vehicle?'🚐 '+c.r.vehicle:'',a?'📍'+a:'',dn,c.staff.length>1?'同行 '+c.staff.length+' 人':''].filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join('')}</div></div>`};
+  let h=rows.map(s=>`<div class="dr"><div class="nm">${esc(s)}${nmTag(s)}</div><div class="cards">${td.filter(c=>c.staff.includes(s)).map(card).join('')}</div></div>`).join('');
   if(un.length)h+=`<div class="dr"><div class="nm" style="color:var(--warn)">未指派</div><div class="cards">${un.map(card).join('')}</div></div>`;
   if(!h)h='<div class="empty big" style="margin-top:6vh">今天沒有排程</div>';
   const nd=nextWorkDay(cs,t),nx=cs.filter(c=>live(c)&&onDay(c,nd));
@@ -602,11 +629,11 @@ function fsWeek(m,cs){
   const t=today(),ws=mondayOf(t),we=addD(ws,6);
   const vis=cs.filter(c=>live(c)&&c.date&&c.end>=ws&&c.date<=we);
   const days=weekDays(ws,d=>vis.some(c=>onDay(c,d)));
-  const staff=fsStaff();const rows=[...staff];if(vis.some(c=>!c.staff.length))rows.push('未指派');
+  const rows=fsRows(vis,true);if(vis.some(c=>!c.staff.length))rows.push('未指派');
   let g=`<div class="h"></div>${days.map(d=>`<div class="h ${d===t?'td':''}">${md(d)}（${wd(d)}）</div>`).join('')}`;
   rows.forEach(s=>{const mine=vis.filter(c=>s==='未指派'?!c.staff.length:c.staff.includes(s));
     const pd=days.filter(d=>mine.some(c=>onDay(c,d))).length;
-    g+=`<div class="rn">${esc(s)}${s==='未指派'?'':`<small>${pd} 天</small>`}</div>`;
+    g+=`<div class="rn"><span>${esc(s)}${s==='未指派'?'':nmTag(s)}</span>${s==='未指派'?'':`<small>${pd} 天</small>`}</div>`;
     days.forEach(d=>{const x=mine.filter(c=>onDay(c,d)).sort((a,b)=>slotRank(a,d)-slotRank(b,d));g+=`<div class="${d===t?'td':''} ${isWE(d)?'we':''}"><div class="cells">${x.map(c=>chip(c,false,d)).join('')}</div></div>`})});
   m.style.gridTemplateColumns='1fr 22%';
   m.innerHTML=`<div class="pn"><h2>人員週排程 <small>${md(ws)}–${md(we)}</small><span style="flex:1"></span><span class="lg" style="margin:0">${fsLegend()}</span></h2>
@@ -738,7 +765,10 @@ function makeDemo(){
         const st=[e];if(R()<.2)st.push(pick(staff));
         cd['d'+n]={fsn:'FS'+mk.replace('-','')+'-'+(n++),cust:pick(custs),type:pick(types),stage,date:d,days:R()<.12?2:1,staff:[...new Set(st)],issue:addD(d,-Math.floor(R()*20)),tStart:pick(['08:30','09:00','13:00','']),vehicle:pick(['Zinger','KIA','Canter','']),sales:'S0'+Math.floor(R()*4)}})}
     for(let i=0;i<9;i++)cd['p'+i]={fsn:'FSP-'+i,cust:pick(custs),type:pick(types),stage:'待安排',issue:addD(t,-Math.floor(R()*40)),sales:'S0'+i%3};
-    S.fs={set:{year:+t.slice(0,4),staff:staff.map(name=>({name,active:true})),customers:[]},setMod:0,cd,cm:{}};
+    cd.rs1={fsn:'FS-RS1',cust:'示範半導體',type:'裝機',stage:'已排程',date:t,days:1,staff:['工程師A','工程師F'],issue:addD(t,-3),tStart:'08:30',tEnd:'17:30',vehicle:'KIA'};
+    cd.rs2={fsn:'FS-RS2',cust:'範本化學',type:'零件更換',stage:'已排程',date:t,days:0.5,staff:['工程師G'],issue:addD(t,-2),tStart:'13:00',tEnd:'17:30',signal:{kind:'廠內維修'}};
+    cd.rs3={fsn:'FS-RS3',cust:'測試光電',type:'配件加裝',stage:'已排程',date:addD(t,2),days:1,staff:['工程師G'],issue:addD(t,-1),tStart:'08:30',tEnd:'17:30',signal:{kind:'廠內維修'}};
+    S.fs={set:{year:+t.slice(0,4),staff:staff.map(name=>({name,active:true})),customers:[]},setMod:0,cd,cm:{},sh:{people:[{name:'工程師F',roles:['rs']},{name:'工程師G',roles:['rs']},{name:'工程師H',roles:['rs']}]}};
   }
 }
 
@@ -756,7 +786,7 @@ function rsKpis(){const c=RD2().counts||{},n=k=>c[k]||0,t=today(),td=rsDayOf(t);
     ['今日排程',td.length,'格','',`${new Set(td.map(e=>e.staff)).size} 人`]])}
 function rsGrid(t,cls){const D=RD2(),es=rsDayOf(t),st=D.stations||[];const eng=[...(D.engineers||[])];es.forEach(e=>{if(!eng.includes(e.staff))eng.push(e.staff)});
   return `<table class="rsg ${cls||''}"><thead><tr><th class="nm"></th>${st.map(s=>`<th style="border-bottom-color:${rsCol(s)}">${esc(s)}</th>`).join('')}</tr></thead><tbody>
-   ${eng.map(n=>`<tr><td class="nm">${esc(n)}</td>${st.map(s=>`<td>${es.filter(e=>e.staff===n&&e.station===s).map(e=>rsCard(e)).join('')}</td>`).join('')}</tr>`).join('')}</tbody></table>`}
+   ${eng.map(n=>`<tr><td class="nm">${esc(n)}</td>${st.map((s,si)=>`<td>${si===0?rsFsOn(t,n).map(c=>rsFsCard(c,t)).join(''):''}${es.filter(e=>e.staff===n&&e.station===s).map(e=>rsCard(e)).join('')}</td>`).join('')}</tr>`).join('')}</tbody></table>`}
 function rsSide(){const D=RD2(),t=today();
   const mats=(D.mats||[]),holds=(D.holds||[]),late=(D.late||[]),wait=(D.waiting||[]);
   const li=(a,f,n)=>{n=n||5;return a.length?`<div class="pl">${a.slice(0,n).map(f).join('')}${a.length>n?`<div class="sub">…另 ${a.length-n} 件</div>`:''}</div>`:'<div class="empty">無</div>'};
@@ -773,13 +803,16 @@ function renderRs(v){
   const eng=[...(D.engineers||[])];days.forEach(d=>rsDayOf(d).forEach(e=>{if(!eng.includes(e.staff))eng.push(e.staff)}));
   m.style.gridTemplateColumns='1fr';
   m.innerHTML=`<div class="pn"><h2>本週排程 <small>${md(ws)}–${md(days[days.length-1])}</small></h2><table class="rsg wk"><thead><tr><th class="nm"></th>${days.map(d=>`<th class="${d===t?'td':''}">${md(d)}（${wd(d)}）</th>`).join('')}</tr></thead><tbody>
-    ${eng.map(n=>`<tr><td class="nm">${esc(n)}</td>${days.map(d=>`<td class="${d===t?'td':''}">${rsDayOf(d).filter(e=>e.staff===n).sort((a,b)=>(D.stations||[]).indexOf(a.station)-(D.stations||[]).indexOf(b.station)).map(e=>`<div class="rc ${e.task?'task':''} ${e.hold?'dim':''} ${e.pre?'pre':''}" style="--c:${rsCol(e.station)}"><b>${esc(String(e.station).slice(0,2))}　${e.pre?'預 ':''}${esc(e.title)}</b><span>${esc([e.model,e.parts>1?e.part+'/'+e.parts:'',rsTime(e)].filter(Boolean).join('・'))}</span></div>`).join('')}</td>`).join('')}</tr>`).join('')}</tbody></table>
+    ${eng.map(n=>`<tr><td class="nm">${esc(n)}</td>${days.map(d=>`<td class="${d===t?'td':''}">${rsFsOn(d,n).map(c=>rsFsCard(c,d)).join('')}${rsDayOf(d).filter(e=>e.staff===n).sort((a,b)=>(D.stations||[]).indexOf(a.station)-(D.stations||[]).indexOf(b.station)).map(e=>`<div class="rc ${e.task?'task':''} ${e.hold?'dim':''} ${e.pre?'pre':''}" style="--c:${rsCol(e.station)}"><b>${esc(String(e.station).slice(0,2))}　${e.pre?'預 ':''}${esc(e.title)}</b><span>${esc([e.model,e.parts>1?e.part+'/'+e.parts:'',rsTime(e)].filter(Boolean).join('・'))}</span></div>`).join('')}</td>`).join('')}</tr>`).join('')}</tbody></table>
     <div class="lg">${(D.stations||[]).map(s=>`<span><i style="background:${rsCol(s)}"></i>${esc(s)}</span>`).join('')}<span>✓ 當天已報工</span><span>斜線＝預排（待報價確認）</span></div></div>`;
 }
 function makeDemoRs(){
   const t=today(),ws=mondayOf(t),st=['拆解檢查','噴砂清洗','檢整組裝','噴漆塗層','性能測試'],eng=['工程師A','工程師B','工程師C'];
   const cs=[['範例科技','RA0100F'],['示範半導體','NC1000B'],['測試光電','MM1252A'],['樣本電子','RA0040F'],['模擬材料','SV1040C']];const days={};let i=0;
   for(let k=0;k<6;k++){const d=addD(ws,k);days[d]=eng.map((e,j)=>{const c=cs[(i++)%cs.length];return {staff:e,station:st[(k+j)%5],task:false,title:c[0],cust:c[0],model:c[1],wo:'WO20261101201'+pad(j),start:'08:30',end:j===1?'12:00':'17:30',shift:'',note:'',hold:false,done:d<t}})}
+  S.rsfs.cd={a:{fsn:'FS-X1',cust:'示範半導體股份有限公司',type:'裝機',stage:'已排程',date:t,days:1,staff:['工程師B'],tStart:'08:30',tEnd:'17:30'},
+    b:{fsn:'FS-X2',cust:'範本化學',type:'零件更換',stage:'已排程',date:t,days:0.5,staff:['工程師C'],tStart:'13:00',tEnd:'17:30',signal:{kind:'廠內維修'}},
+    c:{fsn:'FS-X3',cust:'測試光電',type:'保養',stage:'已排程',date:rsNext(t),days:0.5,staff:['工程師A'],tStart:'08:30',tEnd:'12:00'}};
   S.rsd.data={app:'repair-shop-kiosk',stations:st,engineers:eng,shifts:{'全天':['08:30','17:30']},days,counts:{'待拆解':12,'待維修':3,'維修中':6,'待料':2,'HOLD':1},
     mats:[{cust:'範例科技',model:'RA0100F',eta:addD(t,3)},{cust:'測試光電',model:'MM1252A',eta:''}],holds:[{cust:'樣本電子',model:'RA0040F'}],late:[],waiting:cs.map((c,j)=>({cust:c[0],model:c[1],u:'待拆解',age:5+j*7}))};
 }
