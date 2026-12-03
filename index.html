@@ -112,7 +112,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.24 (2026-12-03)';
+const VER='v1.25 (2026-12-03)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -1047,6 +1047,8 @@ function qChange(tg){
 }
 
 /* ---------- 部署檢查 ---------- */
+/* v1.25 中繼每次執行會寫 _relay_time.json（{time,pc}）；沒有這個檔就不顯示 */
+async function relayAge(h){try{const o=await parseAny(await (await (await h.getFileHandle('_relay_time.json')).getFile()).text());const t=Date.parse(o&&o.time);if(isNaN(t))return null;const d=new Date(t);return {age:(Date.now()-t)/60000,pc:o.pc||'',hm:String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}}catch(e){return null}}
 async function scanExternal(dir){
   try{const t=await (await (await dir.getFileHandle('index.html')).getFile()).text();
     const ext=[...t.matchAll(/<(?:script|link)[^>]+(?:src|href)\s*=\s*["'](https?:\/\/[^"']+)["']/gi)].map(m=>m[1]);
@@ -1068,6 +1070,7 @@ async function runCheck(){
     if(!sc.ok){lv=s.k==='portal'||MODE()==='each'?'warn':'bad';msg+=MODE()==='each'?'：資料夾內沒有 index.html（過渡期從 GitHub Pages 開啟，不影響）':'：沒有 index.html'}
     else if(sc.ext.length){lv='warn';msg+='：網頁會連外部網址，報工電腦和拆解／組裝電腦斷網時會失效 → '+sc.ext.map(u=>'<code>'+esc(u.replace(/^https?:\/\//,'').slice(0,60))+'</code>').join(' ')}
     if(SYSB.some(x=>x.k===s.k)&&sc.ok){const df=S.data[s.k];msg+=df?'；資料：'+esc(df.name):(s.k==='teardown'?'':s.k==='rs'?'；<span class="badc">還沒有 rs_kiosk.json</span>（Repair Shop 改用資料夾模式、排過一次程後產生）':'；<span class="badc">找不到資料檔</span>')}
+    const rl=await relayAge(d.h);if(rl){const st=rl.age>15;if(st)lv='bad';msg+=`；${st?'<span class="badc">':''}中繼同步 ${rl.hm}（${rl.age<1?'剛剛':Math.round(rl.age)+' 分鐘前'}${st?`，超過 15 分鐘，請確認 ${esc(rl.pc||'中繼電腦')} 有開機`:''}）${st?'</span>':''}`}
     rows.push([s.code+' '+s.name,lv,msg]);
   }
   S.check.rows=rows;if(S.tab==='check')render();

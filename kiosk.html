@@ -26,6 +26,7 @@ header{display:flex;align-items:center;gap:1.2vw;min-height:5.6vh}
 #stat i{width:.7em;height:.7em;border-radius:50%;background:var(--ok);display:inline-block}
 #stat.warn i{background:var(--warn)}#stat.warn{color:var(--warn)}
 #stat.bad i{background:var(--bad)}#stat.bad{color:var(--bad)}
+#relay{font-size:.95em;color:var(--sub);white-space:nowrap}#relay.bad{color:var(--bad);font-weight:700}#relay b{color:var(--bad)}
 #date{font-size:1.3em;color:var(--sub);white-space:nowrap}
 #clock{font-size:2.6em;font-weight:700;font-variant-numeric:tabular-nums;letter-spacing:.02em}
 #gear,.fz{background:none;border:0;color:var(--mut);font-size:1.4em;cursor:pointer;opacity:0;transition:opacity .3s;padding:0 .2em}
@@ -185,6 +186,7 @@ main{min-height:0;display:grid;gap:1vw}
     <div id="pills"></div>
     <div class="hsp"></div>
     <div id="stat"><i></i><span></span></div>
+    <div id="relay" hidden></div>
     <div id="date"></div>
     <div id="clock">--:--</div>
     <button class="fz" data-fz="-10" title="字體縮小（- 鍵）">A−</button><button class="fz" data-fz="10" title="字體放大（+ 鍵）">A+</button>
@@ -200,7 +202,7 @@ main{min-height:0;display:grid;gap:1vw}
 
 <script>
 'use strict';
-const VER='看板 v1.5（2026-12-02）';
+const VER='看板 v1.6（2026-12-03）';
 /* ---------- 工具 ---------- */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -365,7 +367,7 @@ async function loadFs(){
   const cy=new Date().getFullYear();if(!F.skip)F.skip={};
   const closed=j=>['結案','取消','轉系統部門'].includes(j.stage)||(!j.stage&&String(j.type||'').trim()==='此單作廢');
   let cdir;try{cdir=await dir.getDirectoryHandle('cases')}catch(e){throw new Error('Field Service 資料夾裡沒有 cases 資料夾')}
-  const seen=new Set();
+  const seen=new Set(),bad={};
   for await(const [yn,d] of cdir.entries()){if(d.kind!=='directory'||!/^\d{4}$/.test(yn))continue;const full=+yn>=cy;
     for await(const [n,h] of d.entries()){
       if(h.kind!=='file'||!/^[A-Za-z]+\d[\w]*-\d+\.json$/.test(n))continue;const k=yn+'/'+n;seen.add(k); // v1.4 排除 OneDrive 衝突副本（…-55-電腦名.json）
@@ -373,9 +375,22 @@ async function loadFs(){
       if(!full&&F.skip[k]===f.lastModified)continue; // 往年已結案、沒變動：不重讀
       try{const j=JSON.parse((await f.text()).replace(/^﻿/,''));
         if(!full&&closed(j)){F.skip[k]=f.lastModified;delete F.cd[k];delete F.cm[k];continue}
-        delete F.skip[k];F.cd[k]=j;F.cm[k]=f.lastModified}catch(e){}
+        delete F.skip[k];F.cd[k]=j;F.cm[k]=f.lastModified}catch(e){bad[k]=1}
     }}
   for(const k of Object.keys(F.cd))if(!seen.has(k)){delete F.cd[k];delete F.cm[k]}
+  F.bad=Object.keys(bad);
+}
+/* v1.6 中繼同步時間：中繼每次執行會在資料夾寫 _relay_time.json（{time,pc}）；沒有這個檔就不顯示 */
+async function readRelay(d){if(!d)return null;try{const o=await parseAny(await (await (await d.getFileHandle('_relay_time.json')).getFile()).text());return o&&o.time&&!isNaN(Date.parse(o.time))?{t:Date.parse(o.time),pc:o.pc||''}:null}catch(e){return null}}
+const RELAY_STALE=15; // 分鐘
+function relayInfo(){
+  const el=$('#relay');if(!el)return;
+  const bad=C.show==='fs'?(S.fs.bad||[]).length:0;const r=S.relay;
+  if(DEMO||(!r&&!bad)){el.hidden=true;return}
+  const age=r?(Date.now()-r.t)/60000:0,stale=r&&age>RELAY_STALE;
+  el.hidden=false;el.className=stale?'bad':'';
+  el.innerHTML=(r?(stale?`⚠ 中繼已 ${Math.round(age)} 分鐘沒同步（請確認 ${esc(r.pc||'中繼電腦')} 有開機）`:`中繼同步 ${hm(r.t)}`):'')+(bad?`${r?'　':''}<b>⚠ ${bad} 張案件檔讀不到</b>`:'');
+  el.title=bad?'讀不到的檔：'+S.fs.bad.join('、'):'';
 }
 async function refresh(){
   if(S.busy)return;S.busy=true;
@@ -387,6 +402,7 @@ async function refresh(){
       if(C.show==='report')await loadReport();else if(C.show==='rs')await loadRs();else await loadFs();
     }
     S.okAt=Date.now();S.err='';
+    if(!DEMO&&S.dir)S.relay=await readRelay(S.dir)||(C.show==='rs'?await readRelay(S.rsfs.dir):null);
   }catch(e){
     console.error(e);
     if(e&&e.name==='NotAllowedError'){S.busy=false;overlay('perm');return}
@@ -413,12 +429,14 @@ function resetData(){S.dir=null;S.rep={fh:null,mod:0,data:null};S.fs={set:null,s
 function kpis(a){$('#kpi').innerHTML=a.map(([l,v,u,cls,x])=>`<div class="k ${cls||''}"><div class="l">${esc(l)}</div><div class="v">${v}${u?`<small>${esc(u)}</small>`:''}</div>${x?`<div class="x">${x}</div>`:''}</div>`).join('')}
 function clock(){const d=new Date();$('#clock').textContent=pad(d.getHours())+':'+pad(d.getMinutes());$('#date').textContent=`${d.getFullYear()}/${d.getMonth()+1}/${d.getDate()}（${WD[d.getDay()]}）`}
 function status(){
+  relayInfo();
   const el=$('#stat'),sp=el.querySelector('span');
   if(DEMO){el.className='stat warn';sp.textContent='示範資料';return}
   if(S.err){el.className='stat bad';sp.textContent=S.okAt?'讀取失敗，顯示 '+hm(S.okAt)+' 的資料':'讀取失敗';el.title=S.err;return}
   if(!S.okAt){el.className='stat warn';sp.textContent='讀取中…';return}
   const age=(Date.now()-S.okAt)/1000;
-  if(age>C.refresh*3){el.className='stat warn';sp.textContent='資料已 '+Math.round(age/60)+' 分鐘未更新'}
+  if(age>15*60){el.className='stat bad';sp.textContent='本畫面已 '+Math.round(age/60)+' 分鐘沒讀到資料（最後 '+hm(S.okAt)+'）'}
+  else if(age>C.refresh*3){el.className='stat warn';sp.textContent='資料已 '+Math.round(age/60)+' 分鐘未更新'}
   else{el.className='stat';sp.textContent='資料更新 '+hm(S.okAt)}
 }
 function header(v){
