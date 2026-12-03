@@ -34,6 +34,8 @@ header .btn.pri{background:var(--acc);border-color:var(--acc)}
 .hint{font-size:12px;color:var(--sub)}
 .banner{background:#fff8e6;border:1px solid #f3d38b;color:#7a5200;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .banner.info{background:var(--accS);border-color:#b9d3ff;color:#1b4a9a}
+.banner.bad{background:#fdecec;border-color:#f2b3b3;color:#8a1f1f}
+.fixsteps{margin:6px 0 10px 20px;line-height:1.8;font-size:13px}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:14px}
 .tile{background:#fff;border:1px solid var(--line);border-top:5px solid var(--c);border-radius:10px;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
 .tile .tt{display:flex;align-items:baseline;gap:8px}
@@ -110,7 +112,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.23 (2026-12-02)';
+const VER='v1.24 (2026-12-03)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -297,13 +299,27 @@ async function hasIndex(dir){try{await dir.getFileHandle('index.html');return tr
 async function loadSettings(){
   await loadSettings0();buildSys();
 }
+/* v1.24 壞檔保護：只有「檔案確定不存在」才算第一次使用；檔案在但讀不到 → S.setBad，鎖定、不能儲存 */
 async function loadSettings0(){
-  S.set=null;S.setExists=false;
+  S.set=null;S.setExists=false;S.setBad='';
   const d=S.dirs.settings;if(!d){S.set=DEF_SET();return}
-  try{const fh=await d.h.getFileHandle(SETFILE);const t=await (await fh.getFile()).text();const j=await parseAny(t);
-    if(j&&j.app==='shared-settings'){S.set=normSet(j);S.setExists=true;S.setLoadedAt=S.set.updatedAt;return}}catch(e){}
-  S.set=DEF_SET();
+  const r=await readSetFile(d.h);
+  if(r.ok){S.set=normSet(r.j);S.setExists=true;S.setLoadedAt=S.set.updatedAt;return}
+  S.set=DEF_SET();if(!r.missing)S.setBad=r.why;
 }
+/* 讀共用設定檔：{ok,j} 讀到；{missing} 確定不存在；其他 {why} 檔案在但讀不到或壞掉 */
+async function readSetFile(h){
+  let t;
+  try{t=await (await (await h.getFileHandle(SETFILE)).getFile()).text()}
+  catch(e){if(e&&(e.name==='NotFoundError'||e.name==='TypeMismatchError'))return {missing:true};return {why:e&&e.name==='NotAllowedError'?'沒有讀取權限':'讀取失敗（'+((e&&e.message)||e)+'）'}}
+  let j=null;
+  try{j=await parseAny(t)}catch(e){return {why:'內容不完整或格式錯誤（'+t.length+' 字元，可能是 OneDrive 同步到一半）'}}
+  if(!j)return {why:'檔案是空的（0 KB 或只有空白）'};
+  if(j.app!=='shared-settings')return {why:'內容不是共用設定（缺少識別欄位）'};
+  if(!Array.isArray(j.people))return {why:'內容不完整（沒有人員清單）'};
+  return {ok:true,j};
+}
+const FIX_STEPS=(folder,file)=>`<ol class="fixsteps"><li>先等 5 分鐘再按「↻ 重新讀取」（可能是 OneDrive 還在同步）。</li><li>還是一樣：用瀏覽器開 SharePoint → Service System → ${esc(folder)}，在「${esc(file)}」按「⋯」→「版本歷程記錄」，把最後一個正常的版本「還原」。</li><li>回到這裡按「↻ 重新讀取」。還原前請不要在任何電腦上儲存這個檔。</li></ol>`;
 function normSet(j){const d=DEF_SET();j=Object.assign(d,j);j.formats=Object.assign(DEF_SET().formats,j.formats||{});
   for(const k of ['wo','fsn'])j.formats[k]=Object.assign({example:'',pattern:'',note:''},j.formats[k]||{});
   if(!Array.isArray(j.families))j.families=[...DEF_FAMILIES];j.folders=j.folders||{};j.links=j.links||{};
@@ -314,7 +330,7 @@ async function loadAll(){
   if(S.loading||!ready())return;S.loading=true;setStat('讀取中…');
   S.data={};S.info={};S.errs={};Q.loaded=false;
   try{
-    if(MODE()==='each'){S.dirs={};for(const k in S.each)if(!S.needGrant.includes(k))S.dirs[k]={name:S.each[k].name,h:S.each[k]};render();try{await withTimeout(loadSettings(),10000,TMSG)}catch(e){S.set=S.set||DEF_SET();buildSys();S.errs.settings=e.message}}
+    if(MODE()==='each'){S.dirs={};for(const k in S.each)if(!S.needGrant.includes(k))S.dirs[k]={name:S.each[k].name,h:S.each[k]};render();try{await withTimeout(loadSettings(),10000,TMSG)}catch(e){if(!S.setExists)S.setBad=S.setBad||('讀取逾時：'+e.message);S.set=S.set||DEF_SET();buildSys();S.errs.settings=e.message}}
     else{await mapDirs();await loadSettings();
     if(S.set&&Object.keys(S.set.folders||{}).length)await mapDirs();} // 共用設定有指定資料夾時重新對應
     const jobs={
@@ -377,6 +393,9 @@ const OLD_LINKS=['https://coos0820-hub.github.io/service-report/','https://coos0
 function linkFor(k){const sy=SYSALL.find(x=>x.k===k);if(sy&&sy.kind==='link')return sy.link||'';if(MODE()==='each'||WEBLINK()){const u=S.set&&S.set.links&&S.set.links[k];return (u&&!OLD_LINKS.includes(u))?u:(DEF_LINKS[k]||'')}const name=(S.dirs[k]&&S.dirs[k].name)||(ls.get('svc_portal_dirs')||{})[k];return name?'../'+encodeURIComponent(name)+'/index.html':''}
 function banner(){
   if(!FSA)return `<div class="banner">這個瀏覽器不支援讀取共用資料夾，請用電腦版 Chrome 或 Edge 開啟。各系統入口仍可使用。</div>`;
+  return (S.setBad?`<div class="banner bad"><b>⛔ 共用設定檔讀不到，已鎖定</b><span>${esc(S.setBad)}。到「共用設定」頁看處理方式。</span></div>`:'')+banner0();
+}
+function banner0(){
   if(MODE()==='each')return `<div class="banner info">過渡模式（NAS 上線前）：各系統個別指定資料夾，「開啟」連到 GitHub Pages。NAS 上線後到「部署檢查」按「改用 NAS 根目錄」切換，並把共用設定.json <b>搬移</b>到 NAS。</div>`+
     (S.needGrant.length?`<div class="banner">瀏覽器需要重新授權讀取 ${S.needGrant.length} 個資料夾。<button class="btn sm pri" data-act="granteach">授權讀取</button></div>`:'')+
     (!S.each.settings?`<div class="banner">還沒指定共用設定資料夾（建議放在 OneDrive 上你自己的資料夾）。<button class="btn sm pri" data-act="pickeach" data-k="settings">指定</button></div>`:'');
@@ -504,6 +523,9 @@ function vSettings(){
   if(!ready())return banner()+`<div class="card">共用設定存放在 NAS 的「共用設定」資料夾，請先連結共用根目錄。</div>`;
   if(MODE()==='each'&&!S.dirs.settings)return banner()+`<div class="card">請先指定共用設定資料夾。</div>`;
   if(!S.dirs.settings)return `<div class="banner">在根目錄找不到「共用設定」資料夾。目前根目錄下的資料夾：${(S.allDirs||[]).map(esc).join('、')||'（無）'}</div>`;
+  if(S.setBad)return `<div class="banner bad"><b>⛔ 共用設定檔讀不到，已鎖定</b><span>「${esc(S.dirs.settings.name)}」資料夾的 ${SETFILE}：${esc(S.setBad)}。</span></div>
+    <div class="card"><h3>為什麼鎖定</h3><p class="hint">如果把畫面上的預設值存回去，全部門的人員、PIN、客戶、時效、假日都會被清空，約 5～15 分鐘後各系統就無法登入。所以檔案恢復正常之前，這台電腦不能修改或儲存共用設定，也不會出現「設定管理密碼」。各系統會繼續使用它們手上的上一份共用設定。</p>
+    <h3>怎麼處理</h3>${FIX_STEPS('01_共用設定',SETFILE)}<button class="btn pri" data-act="reload">↻ 重新讀取</button></div>`;
   if(!S.unlocked){const first=!S.set.adminHash;
     return `<div class="card lock"><h3>${first?'設定管理密碼':'管理者解鎖'}</h3>
       <p class="hint">${first?'第一次使用，請設定管理密碼（只有管理者能修改共用設定）。':'共用設定會影響所有系統，需要管理密碼。'}</p>
@@ -709,7 +731,14 @@ async function saveSet(){
   try{
     let p=await d.h.queryPermission({mode:'readwrite'});if(p!=='granted')p=await d.h.requestPermission({mode:'readwrite'});
     if(p!=='granted'){toast('沒有寫入權限（這台電腦的帳號可能是唯讀）',true);return}
-    let cur=null;try{cur=await parseAny(await (await (await d.h.getFileHandle(SETFILE)).getFile()).text())}catch(e){}
+    if(S.setBad){toast('共用設定檔讀不到，已鎖定，不能儲存',true);return}
+    const rr=await readSetFile(d.h);
+    if(!rr.ok&&!rr.missing){S.setBad=rr.why;render();toast('儲存前檢查：共用設定檔讀不到（'+rr.why+'），已取消儲存',true);return}
+    if(rr.missing&&S.setExists){toast('共用設定檔不見了（可能被移動或刪除），已取消儲存。請先到 SharePoint 資源回收筒救回，再按「↻ 重新讀取」',true);return}
+    if(rr.ok&&!S.setExists){toast('另一台電腦已經建立共用設定檔，已取消儲存。請按「↻ 重新讀取」',true);return}
+    const cur=rr.ok?rr.j:null;
+    if(cur){const drop=[['人員',(cur.people||[]).length,S.set.people.length],['客戶',(cur.customers||[]).length,S.set.customers.length]].filter(([,a,b])=>a>=5&&b<a/2);
+      if(drop.length&&!confirm('⚠ 這次儲存會讓資料大量減少：\n'+drop.map(([n,a,b])=>`　${n}：${a} 筆 → ${b} 筆`).join('\n')+'\n\n通常是讀到不完整的資料。確定是你刻意刪除的才按「確定」，否則請按「取消」。'))return}
     if(cur&&cur.updatedAt&&toTs(cur.updatedAt)>toTs(S.setLoadedAt)&&!confirm(`共用設定在 ${fDT(cur.updatedAt)} 被其他電腦改過。\n仍要用目前畫面上的內容覆蓋嗎？`))return;
     const me=(ls.get('svc_portal_me')||prompt('儲存者名稱（記錄用）','Coos')||'').trim();if(me)ls.set('svc_portal_me',me);
     const names=r=>S.set.people.filter(p=>p.active&&p.name&&p.roles.includes(r)).map(p=>p.name);
@@ -745,8 +774,10 @@ const r1=n=>Math.round(n*10)/10;
 async function qLoad(){
   const d=S.dirs.quote;Q.err='';if(!d){Q.loaded=true;return}
   try{await withTimeout((async()=>{
-    Q.set=QDEF();Q.setExists=false;
-    try{const j=JSON.parse((await (await (await d.h.getFileHandle(QSET_FILE)).getFile()).text()).replace(/^﻿/,''));if(j&&j.app==='quote-settings'){Q.set=Object.assign(QDEF(),j);Q.setExists=true}}catch(e){}
+    Q.set=QDEF();Q.setExists=false;Q.setBad='';
+    {let t=null;try{t=await (await (await d.h.getFileHandle(QSET_FILE)).getFile()).text()}catch(e){if(!(e&&(e.name==='NotFoundError'||e.name==='TypeMismatchError')))Q.setBad='讀取失敗（'+((e&&e.message)||e)+'）'}
+     if(t!=null){let j=null;try{const s=t.replace(/^﻿/,'').trim();j=s?JSON.parse(s):null;if(!s)Q.setBad='檔案是空的（0 KB）'}catch(e){Q.setBad='內容不完整或格式錯誤（可能是 OneDrive 同步到一半）'}
+       if(j&&j.app==='quote-settings'){Q.set=Object.assign(QDEF(),j);Q.setExists=true}else if(j&&!Q.setBad)Q.setBad='內容不是報價設定'}}
     const L=[];try{const qd=await d.h.getDirectoryHandle('quotes');
       for await(const [n,h] of qd.entries()){if(h.kind!=='file'||!/^QE-.*\.json$/i.test(n))continue;
         try{const j=JSON.parse((await (await h.getFile()).text()).replace(/^﻿/,''));if(j&&j.app==='quote'&&j.id)L.push(j)}catch(e){}}}catch(e){}
@@ -845,7 +876,7 @@ function vQuote(){
   if(Q.tab==='set'&&!adm)Q.tab='new';
   return `<div class="row" style="margin-bottom:10px"><div class="stabs" style="margin:0">${tabs.map(([k,n])=>`<button data-act="qtab" data-k="${k}" class="${Q.tab===k?'on':''}">${n}</button>`).join('')}</div>
     <span style="flex:1"></span><span class="hint">登入：${esc(w.name||'管理者')}</span><button class="btn sm" data-act="qlogout">登出</button><button class="btn sm" data-act="qreload">↻</button></div>
-    ${!Q.setExists?`<div class="banner">還沒有報價設定（費率都是 0）。${adm?'請到「設定」頁填入費率後儲存。':'請管理者到「設定」頁填入費率。'}</div>`:''}
+    ${Q.setBad?`<div class="banner bad"><b>⛔ 報價設定檔讀不到，費率暫時不能用、也不能儲存設定</b><span>${esc(QSET_FILE)}：${esc(Q.setBad)}</span></div><div class="card">${FIX_STEPS('60_報價預估',QSET_FILE)}</div>`:!Q.setExists?`<div class="banner">還沒有報價設定（費率都是 0）。${adm?'請到「設定」頁填入費率後儲存。':'請管理者到「設定」頁填入費率。'}</div>`:''}
     ${Q.tab==='set'?qSetView():Q.tab==='hist'?qHistView():qNewView()}`;
 }
 function qNewView(){
@@ -935,6 +966,7 @@ function qSetView(){
 
 /* ---------- 動作 ---------- */
 async function qSave(){
+  if(Q.setBad){toast('報價設定檔讀不到（費率不正確），暫時不能儲存報價預估',true);return}
   const f=Q.f,c=qCalc(f);if(!Q.models.length){toast('請先選型號',true);return}
   if(!c.MH&&!c.d3){toast('還沒勾製程、也沒有材料，請先填寫',true);return}
   try{const root=await qWritable();const qd=await root.getDirectoryHandle('quotes',{create:true});
@@ -949,6 +981,7 @@ async function qSave(){
 async function qDel(id){const x=Q.list.find(q=>q.id===id);if(!x||!confirm('刪除報價預估 '+id+'？（檔案保留，標記為已刪除）'))return;
   try{const root=await qWritable();const qd=await root.getDirectoryHandle('quotes');x.deleted=true;x.deletedAt=new Date().toISOString();x.deletedBy=(qWho()||{}).name||'管理者';x.updatedAt=x.deletedAt;await qWriteJSON(qd,id+'.json',x);render();toast('已刪除')}catch(e){toast('刪除失敗：'+e.message,true)}}
 async function qSetSave(){
+  if(Q.setBad){toast('報價設定檔讀不到，已鎖定，不能儲存',true);return}
   const s=Q.set;const mg=($('#qsMg').value||'').split(/[,，\s]+/).map(num).filter(n=>n>0);if(!mg.length){toast('管理 % 選項至少一個',true);return}s.mgmtOpts=mg;
   for(const k of ['laborRate','indirectPct','utilRate','deprRate','mgmtDefault'])s[k]=num(s[k]);
   s.kits=(s.kits||[]).filter(k=>String(k.name||'').trim()).map(k=>({...k,price:num(k.price)}));s.mods=(s.mods||[]).filter(k=>String(k.name||'').trim()).map(k=>({...k,price:num(k.price)}));
@@ -1025,7 +1058,7 @@ async function runCheck(){
   rows.push(['瀏覽器支援資料夾存取',FSA?'ok':'bad',FSA?'可以':'請改用電腦版 Chrome 或 Edge']);
   if(MODE()==='each')rows.push(['連結方式','warn','過渡模式：個別指定資料夾（NAS 上線後請切換到根目錄）']);
   else rows.push(['共用根目錄',S.root?'ok':'bad',S.root?S.root.name:'未連結']);
-  rows.push(['共用設定檔',S.setExists?'ok':'warn',S.setExists?SETFILE:'尚未建立（到「共用設定」儲存一次）']);
+  rows.push(['共用設定檔',S.setBad?'bad':S.setExists?'ok':'warn',S.setBad?'讀不到，已鎖定：'+S.setBad:S.setExists?SETFILE:'尚未建立（到「共用設定」儲存一次）']);
   for(const s of [...AUX,...SYSB]){const d=S.dirs[s.k];
     if(MODE()==='each'&&s.k==='portal')continue;
     if(!d){rows.push([s.code+' '+s.name,MODE()==='each'?'warn':'bad',MODE()==='each'?'還沒指定資料夾：到「首頁」這張卡片按「指定資料夾」':'找不到資料夾']);continue}
