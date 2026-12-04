@@ -112,7 +112,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.25 (2026-12-03)';
+const VER='v1.26 (2026-12-04)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -630,6 +630,13 @@ function vModels(st){
    ${others.map(o=>{const add=o.list.filter(x=>!fam.some(f=>f.toLowerCase()===String(x).toLowerCase()));return `<div class="row" style="margin-top:6px"><span class="hint">${esc(o.src)} 有 ${o.list.length} 個家族${add.length?'，其中 '+add.length+' 個不在清單：':'，都已在清單中'}</span>${add.length?`<span class="chips">${add.map(x=>`<span class="chip new">${esc(x)}</span>`).join('')}</span><button class="btn sm" data-act="famadd" data-src="${esc(o.src)}">加入</button>`:''}</div>`}).join('')}
   </div>`;
 }
+/* v1.26 客戶整併：名稱找不到時比對別名（併入的舊名稱放在主名稱的別名） */
+function custByName(L,name){name=String(name||'').trim();if(!name||!Array.isArray(L))return null;
+  return L.find(x=>x&&x.name===name)||L.find(x=>x&&Array.isArray(x.alias)&&x.alias.some(a=>String(a).trim()===name))||null}
+function aliasConflicts(L){const own={},out=[];(L||[]).forEach(c=>{if(c&&c.name)own[c.name.trim()]=c.name.trim()});const seen={};
+  (L||[]).forEach(c=>{if(!c||!c.name)return;(Array.isArray(c.alias)?c.alias:[]).forEach(a=>{a=String(a||'').trim();if(!a||a===c.name.trim())return;
+    if(own[a])out.push(`「${c.name}」的別名「${a}」跟另一個客戶名稱相同`);else if(seen[a]&&seen[a]!==c.name)out.push(`別名「${a}」同時在「${seen[a]}」和「${c.name}」`);else seen[a]=c.name})});
+  return out}
 function importFromFS(){
   const fs=fsSettings();if(!fs){toast('讀不到訊息單系統的設定',true);return null}
   const st=S.set;let pa=0,pm=0,ca=0,cm=0,ma=0;
@@ -641,7 +648,7 @@ function importFromFS(){
   (fs.staff||[]).forEach(x=>upP(x,x.admin?['eng','chief']:['eng']));
   (fs.sales||[]).forEach(x=>upP(x,['salesOut'],{code:x.code||''}));
   (fs.viewers||[]).forEach(x=>upP(x,['viewer']));
-  for(const c of fs.customers||[]){const name=String(c.name||'').trim();if(!name)continue;let t=st.customers.find(x=>x.name===name);
+  for(const c of fs.customers||[]){const name=String(c.name||'').trim();if(!name)continue;let t=custByName(st.customers,name);
     const src=normCust(JSON.parse(JSON.stringify(c)));delete src._local;delete src.contracts;
     if(!t){st.customers.push(src);ca++}else{cm++;
       for(const [k,v] of Object.entries(src)){if(['contacts','contact','phone','phones'].includes(k))continue;if(v!==null&&v!==''&&v!==false&&!(Array.isArray(v)&&!v.length)&&(t[k]===null||t[k]===''||t[k]===false||(Array.isArray(t[k])&&!t[k].length)))t[k]=v}
@@ -658,10 +665,10 @@ function importLegacy(){const st=S.set;let n=0;
   return '已轉成人員：新增 '+n+' 人，其餘合併角色。';}
 /* 訊息單系統開單時新增的客戶／聯絡人／地址（custPending），在這裡確認後併入共用清單 */
 function fsPending(){const fs=fsSettings();if(!fs||!Array.isArray(fs.custPending))return[];const st=S.set;
-  return fs.custPending.filter(p=>{const c=st.customers.find(x=>x.name===p.cust);if(!c)return true;if(p.addr&&c.addr!==p.addr)return true;
+  return fs.custPending.filter(p=>{const c=custByName(st.customers,p.cust);if(!c)return true;if(p.addr&&c.addr!==p.addr)return true;
     if(p.contact&&p.contact.name){const x=c.contacts.find(y=>y.name===p.contact.name);if(!x||!samePh(x.phones,p.contact.phones))return true}return false})}
 function applyFsPending(only){const L=fsPending();let n=0;const st=S.set;
-  L.forEach((p,idx)=>{if(only!==false&&only!==undefined&&only!==idx)return;let c=st.customers.find(x=>x.name===p.cust);
+  L.forEach((p,idx)=>{if(only!==false&&only!==undefined&&only!==idx)return;let c=custByName(st.customers,p.cust);
     if(!c){c=normCust({name:p.cust,addr:p.addr||'',segment:p.segment||'',photo:!!p.photo});c.contacts=[];st.customers.push(c)}
     if(p.addr)c.addr=p.addr;
     if(p.contact&&p.contact.name){c.contacts=c.contacts.filter(x=>x.name||x.phones.some(q=>q.v));const i=c.contacts.findIndex(y=>y.name===p.contact.name);const ph=phonesOf({phones:p.contact.phones});if(i>=0)c.contacts[i].phones=ph;else c.contacts.push({name:p.contact.name,title:p.contact.title||'',phones:ph})}
@@ -676,7 +683,7 @@ function vImport(st){
    <p class="hint">合併規則：人員依姓名、客戶依名稱比對；已存在的資料只補上空白的欄位，角色會合併，已設定的 PIN 不會被覆蓋。訊息單系統裡已設定的 PIN 會一起帶過來，大家不用重設。工程師帶入「FS 工程師」角色（主任另加「主任」），業務帶入「外勤業務」，請匯入後到「人員」頁調整。</p>
    <button class="btn pri" data-act="fsimport">匯入（合併）</button>
    ${(()=>{const P=fsPending();return P.length?`<h3 style="margin-top:18px">訊息單開單時的客戶變更（${P.length} 筆待確認）</h3><p class="hint">共用設定開著時，訊息單系統開單新增的客戶、聯絡人或地址會先記在這裡。按「套用」併入共用清單，再按「儲存共用設定」。</p>
-     <table class="tbl"><thead><tr><th>時間</th><th>誰</th><th>客戶</th><th>變更</th><th></th></tr></thead><tbody>${P.map((p,i)=>`<tr><td>${esc(fDT(p.at))}</td><td>${esc(p.by||'')}</td><td>${esc(p.cust)}${p.isNew?' <span class="chip new">新客戶</span>':''}</td><td>${[p.contact&&p.contact.name?'聯絡人 '+esc(p.contact.name)+' '+esc(phoneStr(p.contact.phones)):'',p.addr?'地址 '+esc(p.addr):''].filter(Boolean).join('<br>')}</td><td><button class="btn sm" data-act="pendone" data-i="${i}">套用</button></td></tr>`).join('')}</tbody></table>
+     <table class="tbl"><thead><tr><th>時間</th><th>誰</th><th>客戶</th><th>變更</th><th></th></tr></thead><tbody>${P.map((p,i)=>`<tr><td>${esc(fDT(p.at))}</td><td>${esc(p.by||'')}</td><td>${esc(p.cust)}${(()=>{const c=custByName(S.set.customers,p.cust);return c&&c.name!==String(p.cust).trim()?' → '+esc(c.name):''})()}${p.isNew&&!custByName(S.set.customers,p.cust)?' <span class="chip new">新客戶</span>':''}</td><td>${[p.contact&&p.contact.name?'聯絡人 '+esc(p.contact.name)+' '+esc(phoneStr(p.contact.phones)):'',p.addr?'地址 '+esc(p.addr):''].filter(Boolean).join('<br>')}</td><td><button class="btn sm" data-act="pendone" data-i="${i}">套用</button></td></tr>`).join('')}</tbody></table>
      <div class="row" style="margin-top:8px"><button class="btn sm pri" data-act="pendall">全部套用</button></div>`:''})()}`:`<p class="hint">首頁的 Field Service 卡片還沒讀到資料。請先在首頁讓 Field Service 卡片顯示數字，再回來匯入。</p>`}
   </div>
   <div class="card"><h3>舊欄位</h3><p class="hint">v1.13 以前的「Repair Shop 工程師」「外勤／內勤業務」純文字清單，儲存時會改由人員頁的角色自動產生（仍保留舊欄位給還沒更新的系統讀取）。目前：Repair Shop 工程師 ${st.rsEngineers.length} 人、外勤 ${st.salesOut.length} 人、內勤 ${st.salesIn.length} 人。${(st.rsEngineers.length||st.salesOut.length||st.salesIn.length)?' <button class="btn sm" data-act="legacyimport">把舊清單轉成人員</button>':''}</p></div>`;
@@ -739,6 +746,7 @@ async function saveSet(){
     const cur=rr.ok?rr.j:null;
     if(cur){const drop=[['人員',(cur.people||[]).length,S.set.people.length],['客戶',(cur.customers||[]).length,S.set.customers.length]].filter(([,a,b])=>a>=5&&b<a/2);
       if(drop.length&&!confirm('⚠ 這次儲存會讓資料大量減少：\n'+drop.map(([n,a,b])=>`　${n}：${a} 筆 → ${b} 筆`).join('\n')+'\n\n通常是讀到不完整的資料。確定是你刻意刪除的才按「確定」，否則請按「取消」。'))return}
+    {const ac=aliasConflicts(S.set.customers);if(ac.length&&!confirm('⚠ 客戶別名重複（各系統會對應到第一個找到的客戶）：\n'+ac.slice(0,10).map(x=>'　'+x).join('\n')+(ac.length>10?`\n　…共 ${ac.length} 筆`:'')+'\n\n仍要儲存嗎？'))return}
     if(cur&&cur.updatedAt&&toTs(cur.updatedAt)>toTs(S.setLoadedAt)&&!confirm(`共用設定在 ${fDT(cur.updatedAt)} 被其他電腦改過。\n仍要用目前畫面上的內容覆蓋嗎？`))return;
     const me=(ls.get('svc_portal_me')||prompt('儲存者名稱（記錄用）','Coos')||'').trim();if(me)ls.set('svc_portal_me',me);
     const names=r=>S.set.people.filter(p=>p.active&&p.name&&p.roles.includes(r)).map(p=>p.name);
