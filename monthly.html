@@ -43,7 +43,7 @@ input[type=month],input[type=date],input[type=text]{font:inherit;padding:5px 8px
 <div class="card">
   <h3>① 資料來源 <span class="hint">（第一次選好後這台電腦會記住；只讀取，不會修改任何檔案）</span></h3>
   <table class="src">
-    <tr><td>PPT 模板</td><td><span class="st" id="st-tpl">未選</span><div class="hint">SharePoint <code>01_共用設定\月報模板.pptx</code></div></td><td><button class="btn" data-pick="tpl">選擇檔案</button></td></tr>
+    <tr><td>PPT 模板</td><td><span class="st" id="st-tpl">未選</span><div class="hint"><code>月報模板.pptx</code>（放在自己的 OneDrive 即可，不要放進會同步到內網的系統資料夾）</div></td><td><button class="btn" data-pick="tpl">選擇檔案</button></td></tr>
     <tr><td>RCPR_WSCS</td><td><span class="st" id="st-rcpr">未選</span><div class="hint"><code>&amp;職代用\RCPR_WSCS_ServiceCoordinator_*.xlsb</code>（Output、產線狀態、Semi Con、RS 時效）</div></td><td><button class="btn" data-pick="rcpr">選擇檔案</button></td></tr>
     <tr><td>訊息單資料夾</td><td><span class="st" id="st-fs">未選</span><div class="hint">SharePoint <code>30_FieldService</code>（外勤紀錄、時效承諾、待安排；含共用設定）</div></td><td><button class="btn" data-pick="fs">選擇資料夾</button></td></tr>
     <tr><td>報工共用檔</td><td><span class="st" id="st-rep">未選</span><div class="hint">SharePoint <code>10_報工\報工_shared.json</code>（工時利用率）</div></td><td><button class="btn" data-pick="rep">選擇檔案</button></td></tr>
@@ -95,7 +95,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 </script>
 <script>
 'use strict';
-const VER='v1.0 (2026-12-07)';
+const VER='v1.0.1 (2026-12-07)';
 document.getElementById('ver').textContent=VER;
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
