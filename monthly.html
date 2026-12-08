@@ -95,7 +95,7 @@ var o=[];var l=Array.isArray(e);for(f=n.s.c;f<=n.e.c;++f)s[f]=ya(f);for(var c=n.
 </script>
 <script>
 'use strict';
-const VER='v1.0.1 (2026-12-07)';
+const VER='v1.0.2 (2026-12-08)';
 document.getElementById('ver').textContent=VER;
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -428,9 +428,14 @@ function fillTable(T,rows,pickProto,opt){
   if(opt.rowH)frag.forEach(x=>x.setAttribute('h',String(opt.rowH)));
   if(maxH){const all=kids(T.tbl,'a','tr'),hd=+all[0].getAttribute('h');const body=all.slice(1);const sumB=body.reduce((t,x)=>t+ +x.getAttribute('h'),0);
     if(hd+sumB>maxH&&body.length){const each=Math.max(170000,Math.floor((maxH-hd)/body.length));body.forEach(x=>{if(+x.getAttribute('h')>each)x.setAttribute('h',String(each))})}}
+  renumRows(T.tbl);
   const h=kids(T.tbl,'a','tr').reduce((t,x)=>t+ +x.getAttribute('h'),0);gfBox(T.gf).ext.setAttribute('cy',String(h));
   return h;
 }
+/* 複製的列會帶著範本列的 a16:rowId（Office 用來識別表格列），同一張表重複時 PowerPoint 開檔要「修復」→ 每列重新編號 */
+function renumRows(tbl){const ids=Array.from(tbl.getElementsByTagNameNS('*','rowId')).filter(e=>e.parentNode&&e.parentNode.localName==='ext');
+  const used=new Set();let v=(Math.floor(Math.random()*0x7fffffff)>>>0)||1;
+  ids.forEach(e=>{while(used.has(v))v=(v+7919)>>>0||1;used.add(v);e.setAttribute('val',String(v));v=(v+104729)>>>0||1})}
 function noWrapCount(doc,key){const sp=spWith(doc,key);if(!sp)return;const bp=byTag(sp,'a','bodyPr')[0];if(bp){bp.setAttribute('numCol','1');bp.setAttribute('wrap','square');kids(bp,'a','spAutoFit').forEach(x=>bp.removeChild(x))}
   const xf=byTag(sp,'a','xfrm')[0],off=xf&&kids(xf,'a','off')[0],ext=xf&&kids(xf,'a','ext')[0];if(off&&ext){off.setAttribute('x','6044000');ext.setAttribute('cx','3000000')}
   byTag(sp,'a','pPr').forEach(p=>p.setAttribute('algn','r'))}
