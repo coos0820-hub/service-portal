@@ -83,6 +83,9 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 .stabs button.on{background:#1f3a5f;color:#fff;border-color:#1f3a5f}
 .etbl input[type=text]{width:100%;min-width:60px;padding:4px 6px;font-size:13px}
 .etbl td{padding:3px 4px;vertical-align:middle}.etbl th{white-space:nowrap}
+/* v1.28 人員表：外層不設 overflow，標題列直接固定在瀏覽器視窗頂端（整頁往下捲時不會捲走） */
+.ptw{overflow:visible}
+.ptw>table>thead th{position:sticky;top:0;z-index:2;background:#f4f6f9;box-shadow:inset 0 -1px 0 var(--line)}
 .fold{border:1px solid var(--line);border-radius:8px;max-height:64vh;overflow:auto;background:#fff}
 .fg>.fh{display:flex;align-items:center;gap:8px;padding:7px 10px;background:#f4f6f9;border-bottom:1px solid var(--line);cursor:pointer;position:sticky;top:0;z-index:1;font-weight:700;user-select:none}
 .fg>.fh:hover{background:#e9eef5}.fh .cnt{font-weight:400;color:#6b7785;font-size:12px}.fh .sp{flex:1}
@@ -113,7 +116,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.27 (2026-12-07)';
+const VER='v1.28 (2026-12-11)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -558,7 +561,7 @@ function vPeople(st){
   return `<div class="card"><h3>人員（${st.people.length}）</h3>
    <p class="hint">一人一列，角色可複選。各系統依角色取用：訊息單系統（FS 工程師、主任、業務、檢視者）、Repair Shop（排程、Repair Shop 工程師、業務、檢視者）、客戶問題點（全部人員；主任、工程師、業務、檢視者）、報工（FS／Repair Shop 工程師、主任）。各角色能做什麼由各系統的「權限」頁設定。PIN 所有系統共用；沒設 PIN 的人第一次登入時，由該系統自行設定。</p>
    <div class="row" style="margin-bottom:8px"><input type="text" id="pq" placeholder="搜尋姓名／英文名／代碼" value="${esc(S.pq||'')}" style="max-width:260px"><button class="btn sm" data-act="padd">＋ 新增人員</button></div>
-   <div style="overflow-x:auto"><table class="tbl etbl"><thead><tr><th>姓名</th><th>英文名</th><th>職稱</th><th>業務代碼</th><th>別名（逗號分隔）</th><th>角色</th><th>啟用</th><th>PIN</th><th></th></tr></thead><tbody>
+   <div class="ptw"><table class="tbl etbl"><thead><tr><th>姓名</th><th>英文名</th><th>職稱</th><th>業務代碼</th><th>別名（逗號分隔）</th><th>角色</th><th>啟用</th><th>PIN</th><th></th></tr></thead><tbody>
    ${rows.map(({p,i})=>`<tr><td><input type="text" data-pi="${i}" data-pf="name" value="${esc(p.name)}"></td><td><input type="text" data-pi="${i}" data-pf="en" value="${esc(p.en)}"></td>
     <td><input type="text" data-pi="${i}" data-pf="title" value="${esc(p.title)}"></td><td><input type="text" data-pi="${i}" data-pf="code" value="${esc(p.code)}" style="max-width:80px"></td>
     <td><input type="text" data-pi="${i}" data-pf="alias" value="${esc((p.alias||[]).join(','))}"></td>
