@@ -116,7 +116,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.28 (2026-12-11)';
+const VER='v1.29 (2026-12-11)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -411,7 +411,7 @@ function vHome(){
   const E=S.homeEdit,h=getHome();
   const hiddenB=SYSALL.filter(x=>(h.hidden||[]).includes(x.k));
   const bar=`<div class="row homebar"><span class="hint" style="margin-right:auto">${E?'拖曳卡片調整順序，按 ✕ 從首頁移除；這些設定只存在這台電腦的瀏覽器。':''}</span>
-    ${E?'<button class="btn sm" data-act="hreset">恢復預設</button> <button class="btn sm pri" data-act="hedit">完成</button>':'<button class="btn sm" data-act="hedit">✎ 編輯首頁</button>'}</div>`;
+    ${E?'<button class="btn sm" data-act="hreset">恢復預設</button> <button class="btn sm pri" data-act="hedit">完成</button>':'<button class="btn sm" data-act="gopin">🔑 變更我的 PIN</button> <button class="btn sm" data-act="hedit">✎ 編輯首頁</button>'}</div>`;
   const addCard=E?`<div class="tile addt"><div class="tt"><b>＋ 新增</b></div>
      ${hiddenB.length?`<div class="fld"><span>加回已移除的系統</span><div class="row">${hiddenB.map(x=>`<button class="btn sm" data-act="hshow" data-k="${esc(x.k)}">${esc(x.name)}</button>`).join('')}</div></div>`:''}
      <div class="fld"><span>新增連結（例如 SharePoint 頁面、Excel、外部網站）</span>
@@ -534,7 +534,7 @@ function vSettings(){
     return `<div class="card lock"><h3>${first?'設定管理密碼':'管理者解鎖'}</h3>
       <p class="hint">${first?'第一次使用，請設定管理密碼（只有管理者能修改共用設定）。':'共用設定會影響所有系統，需要管理密碼。'}</p>
       <input type="password" id="pw1" placeholder="管理密碼" style="margin-bottom:8px">${first?'<input type="password" id="pw2" placeholder="再輸入一次" style="margin-bottom:8px">':''}
-      <button class="btn pri" data-act="${first?'setpw':'unlock'}">${first?'設定並進入':'解鎖'}</button></div>`}
+      <button class="btn pri" data-act="${first?'setpw':'unlock'}">${first?'設定並進入':'解鎖'}</button></div>${first?'':vMyPin()}`}
   const st=S.set;S.stab=S.stab||'gen';
   const TABS=[['gen','一般'],['people','人員'],['cust','客戶'],['seg','Segment'],['models','機種／型號'],['shop','廠內（站別／時段）'],['sla','時效／假日'],['import','匯入']];
   const body=S.stab==='people'?vPeople(st):S.stab==='cust'?vCust(st):S.stab==='seg'?vSeg(st):S.stab==='models'?vModels(st):S.stab==='shop'?vSharedCard(st):S.stab==='sla'?vSla(st):S.stab==='import'?vImport(st):vGeneral(st);
@@ -544,6 +544,46 @@ function vSettings(){
    <span class="hint">${st.updatedAt?'上次儲存：'+fDT(st.updatedAt)+(st.updatedBy?'（'+esc(st.updatedBy)+'）':''):''}</span><span class="hint" id="dirty">${S.dirty?'　● 有未儲存的修改':''}</span></div>
   <div class="stabs">${TABS.map(([k,n])=>`<button data-act="stab" data-k="${k}" class="${S.stab===k?'on':''}">${n}${k==='people'?' '+st.people.length:k==='cust'?' '+st.customers.length:''}</button>`).join('')}</div>
   ${body}`;
+}
+/* v1.29 變更我的 PIN：任何人輸入目前 PIN 後自行變更；只改自己那一筆 people[].pin，其他設定不動 */
+function vMyPin(){const L=(S.set.people||[]).filter(p=>p.active&&p.name).map(p=>p.name).sort((a,b)=>a.localeCompare(b,'zh-Hant'));
+  const sel=S.mpName||'',p=(S.set.people||[]).find(x=>x.name===sel),noPin=p&&!p.pin;
+  return `<div class="card lock" id="mypin"><h3>🔑 變更我的 PIN</h3>
+   <p class="hint">PIN 一開始由管理者設定；拿到後可以在這裡改成自己記得的。所有系統共用同一組 PIN，約 5～15 分鐘後各系統重新整理就生效。<b>只能在有 SharePoint 同步的辦公室電腦變更</b>（報工電腦、內網電腦是唯讀）。忘記 PIN 請找管理者重設。</p>
+   <select id="mpName" style="margin-bottom:8px"><option value="">— 選自己的名字 —</option>${L.map(n=>`<option ${n===sel?'selected':''}>${esc(n)}</option>`).join('')}</select>
+   ${noPin?'<div class="msg err" style="margin-bottom:8px">這個人還沒有 PIN，請找管理者設定。</div>':''}
+   <input type="password" id="mpOld" inputmode="numeric" autocomplete="off" placeholder="目前的 PIN" style="margin-bottom:8px">
+   <input type="password" id="mpNew1" inputmode="numeric" autocomplete="off" placeholder="新 PIN（4～8 位數字）" style="margin-bottom:8px">
+   <input type="password" id="mpNew2" inputmode="numeric" autocomplete="off" placeholder="新 PIN 再輸入一次" style="margin-bottom:8px">
+   <button class="btn pri" data-act="mypin" ${noPin?'disabled':''}>變更 PIN</button></div>`}
+const MP_FAIL={};
+async function changeMyPin(){
+  const name=($('#mpName')||{}).value||'',o=($('#mpOld')||{}).value||'',n1=($('#mpNew1')||{}).value||'',n2=($('#mpNew2')||{}).value||'';
+  if(!name){toast('請選自己的名字',true);return}
+  const f=MP_FAIL[name];if(f&&f.until>Date.now()){toast('目前 PIN 錯太多次，請 '+Math.ceil((f.until-Date.now())/60000)+' 分鐘後再試',true);return}
+  if(!o){toast('請輸入目前的 PIN',true);return}
+  if(!/^\d{4,8}$/.test(n1)){toast('新 PIN 要 4～8 位數字',true);return}
+  if(n1!==n2){toast('新 PIN 兩次輸入不同',true);return}
+  if(n1===o){toast('新 PIN 跟目前的一樣',true);return}
+  if(S.dirty){toast('這台電腦有還沒儲存的共用設定修改，請先儲存或按「放棄修改」再變更 PIN',true);return}
+  if(S.setBad){toast('共用設定檔讀不到，已鎖定，不能變更',true);return}
+  const d=S.dirs.settings;if(!d){toast('找不到共用設定資料夾',true);return}
+  try{
+    let pm=await withTimeout(d.h.queryPermission({mode:'readwrite'}),6000,TMSG);if(pm!=='granted')pm=await withTimeout(d.h.requestPermission({mode:'readwrite'}),30000,TMSG);
+    if(pm!=='granted'){toast('這台電腦不能寫入共用設定（報工電腦、內網電腦是唯讀），請到有 SharePoint 同步的辦公室電腦變更',true);return}
+    const rr=await readSetFile(d.h);   // 一律重讀最新檔案，只改這一個人
+    if(!rr.ok){if(!rr.missing){S.setBad=rr.why;render()}toast('共用設定檔讀不到（'+(rr.why||'檔案不存在')+'），沒有變更',true);return}
+    const cur=rr.j,pp=(cur.people||[]).find(x=>x&&x.name===name);
+    if(!pp||!pp.pin){toast('「'+name+'」還沒有 PIN，請找管理者設定',true);return}
+    if(await pinHash(o)!==pp.pin){const x=MP_FAIL[name]=MP_FAIL[name]||{n:0,until:0};x.n++;
+      if(x.n>=5){x.n=0;x.until=Date.now()+5*60000;toast('目前 PIN 錯 5 次，5 分鐘內不能再試',true)}else toast('目前的 PIN 不對（還可以試 '+(5-x.n)+' 次）',true);return}
+    delete MP_FAIL[name];
+    pp.pin=await pinHash(n1);pp.pinAt=new Date().toISOString();pp.pinBy='self';
+    cur.updatedAt=pp.pinAt;cur.updatedBy=name+'（變更自己的 PIN）';
+    const fh=await d.h.getFileHandle(SETFILE);const w=await fh.createWritable();await w.write(JSON.stringify(cur,null,1));await w.close();
+    S.set=normSet(JSON.parse(JSON.stringify(cur)));S.setExists=true;S.setLoadedAt=cur.updatedAt;S.dirty=false;S.mpName='';
+    render();toast('PIN 已變更。約 5～15 分鐘後各系統重新整理就用新 PIN 登入');
+  }catch(e){toast('變更失敗：'+e.message,true)}
 }
 function vGeneral(st){
   const folderRows=[...AUX,...SYSB].map(s=>`<tr><td>${s.code} ${esc(s.name)}</td><td><select data-folder="${s.k}"><option value="">（自動比對）</option>${(S.allDirs||[]).map(n=>`<option ${st.folders[s.k]===n?'selected':''}>${esc(n)}</option>`).join('')}</select></td><td class="hint">${S.dirs[s.k]?'目前：'+esc(S.dirs[s.k].name):'<span class="wrnc">未找到</span>'}</td></tr>`).join('');
@@ -559,16 +599,17 @@ function vPeople(st){
   const q=(S.pq||'').trim().toLowerCase();
   const rows=st.people.map((p,i)=>({p,i})).filter(({p})=>!q||[p.name,p.en,p.title,p.code,...(p.alias||[])].join(' ').toLowerCase().includes(q));
   return `<div class="card"><h3>人員（${st.people.length}）</h3>
-   <p class="hint">一人一列，角色可複選。各系統依角色取用：訊息單系統（FS 工程師、主任、業務、檢視者）、Repair Shop（排程、Repair Shop 工程師、業務、檢視者）、客戶問題點（全部人員；主任、工程師、業務、檢視者）、報工（FS／Repair Shop 工程師、主任）。各角色能做什麼由各系統的「權限」頁設定。PIN 所有系統共用；沒設 PIN 的人第一次登入時，由該系統自行設定。</p>
+   <p class="hint">一人一列，角色可複選。各系統依角色取用：訊息單系統（FS 工程師、主任、業務、檢視者）、Repair Shop（排程、Repair Shop 工程師、業務、檢視者）、客戶問題點（全部人員；主任、工程師、業務、檢視者）、報工（FS／Repair Shop 工程師、主任）。各角色能做什麼由各系統的「權限」頁設定。PIN 所有系統共用；沒設 PIN 的人不能登入，由這裡設定。同仁拿到 PIN 後可以在「🔑 變更我的 PIN」自己改，「本人最後變更」會顯示改的時間。</p>
    <div class="row" style="margin-bottom:8px"><input type="text" id="pq" placeholder="搜尋姓名／英文名／代碼" value="${esc(S.pq||'')}" style="max-width:260px"><button class="btn sm" data-act="padd">＋ 新增人員</button></div>
-   <div class="ptw"><table class="tbl etbl"><thead><tr><th>姓名</th><th>英文名</th><th>職稱</th><th>業務代碼</th><th>別名（逗號分隔）</th><th>角色</th><th>啟用</th><th>PIN</th><th></th></tr></thead><tbody>
+   <div class="ptw"><table class="tbl etbl"><thead><tr><th>姓名</th><th>英文名</th><th>職稱</th><th>業務代碼</th><th>別名（逗號分隔）</th><th>角色</th><th>啟用</th><th>PIN</th><th>本人最後變更</th><th></th></tr></thead><tbody>
    ${rows.map(({p,i})=>`<tr><td><input type="text" data-pi="${i}" data-pf="name" value="${esc(p.name)}"></td><td><input type="text" data-pi="${i}" data-pf="en" value="${esc(p.en)}"></td>
     <td><input type="text" data-pi="${i}" data-pf="title" value="${esc(p.title)}"></td><td><input type="text" data-pi="${i}" data-pf="code" value="${esc(p.code)}" style="max-width:80px"></td>
     <td><input type="text" data-pi="${i}" data-pf="alias" value="${esc((p.alias||[]).join(','))}"></td>
     <td>${PROLES.map(([r,n])=>`<label class="rolecb"><input type="checkbox" data-pi="${i}" data-pr="${r}" ${p.roles.includes(r)?'checked':''}>${n}</label>`).join('')}</td>
     <td><input type="checkbox" data-pi="${i}" data-pf="active" ${p.active?'checked':''}></td>
     <td style="white-space:nowrap">${p.pin?'<span class="okc">已設定</span>':'<span class="hint">未設定</span>'} <button class="btn sm" data-act="ppin" data-i="${i}">${p.pin?'重設':'設定'}</button>${p.pin?` <button class="btn sm" data-act="pclr" data-i="${i}">清除</button>`:''}</td>
-    <td><button class="btn sm" data-act="pdel" data-i="${i}">刪除</button></td></tr>`).join('')||'<tr><td colspan="9" class="hint">沒有資料。可以到「匯入」頁從訊息單系統匯入。</td></tr>'}
+    <td class="hint" style="white-space:nowrap">${p.pin&&p.pinBy==='self'&&p.pinAt?esc(fDT(p.pinAt)):''}</td>
+    <td><button class="btn sm" data-act="pdel" data-i="${i}">刪除</button></td></tr>`).join('')||'<tr><td colspan="10" class="hint">沒有資料。可以到「匯入」頁從訊息單系統匯入。</td></tr>'}
    </tbody></table></div></div>`;
 }
 function vCust(st){
@@ -751,7 +792,10 @@ async function saveSet(){
     if(cur){const drop=[['人員',(cur.people||[]).length,S.set.people.length],['客戶',(cur.customers||[]).length,S.set.customers.length]].filter(([,a,b])=>a>=5&&b<a/2);
       if(drop.length&&!confirm('⚠ 這次儲存會讓資料大量減少：\n'+drop.map(([n,a,b])=>`　${n}：${a} 筆 → ${b} 筆`).join('\n')+'\n\n通常是讀到不完整的資料。確定是你刻意刪除的才按「確定」，否則請按「取消」。'))return}
     {const ac=aliasConflicts(S.set.customers);if(ac.length&&!confirm('⚠ 客戶別名重複（各系統會對應到第一個找到的客戶）：\n'+ac.slice(0,10).map(x=>'　'+x).join('\n')+(ac.length>10?`\n　…共 ${ac.length} 筆`:'')+'\n\n仍要儲存嗎？'))return}
-    if(cur&&cur.updatedAt&&toTs(cur.updatedAt)>toTs(S.setLoadedAt)&&!confirm(`共用設定在 ${fDT(cur.updatedAt)} 被其他電腦改過。\n仍要用目前畫面上的內容覆蓋嗎？`))return;
+    if(cur&&cur.updatedAt&&toTs(cur.updatedAt)>toTs(S.setLoadedAt)&&!confirm(`共用設定在 ${fDT(cur.updatedAt)} 被其他電腦改過${cur.updatedBy?'（'+cur.updatedBy+'）':''}。\n仍要用目前畫面上的內容覆蓋嗎？\n（同仁自己變更的 PIN 會保留）`))return;
+    if(cur){let kept=0;for(const p of S.set.people){const c=(cur.people||[]).find(x=>x&&x.name===p.name);  // v1.29 本人在這段期間變更的 PIN 要保留，不被管理者存檔蓋回去
+      if(c&&c.pinBy==='self'&&c.pinAt&&toTs(c.pinAt)>toTs(S.setLoadedAt)&&c.pin!==p.pin&&!(p.pinBy==='admin'&&toTs(p.pinAt)>toTs(c.pinAt))){p.pin=c.pin;p.pinAt=c.pinAt;p.pinBy='self';kept++}}
+      if(kept)toast('保留 '+kept+' 位同仁剛自己變更的 PIN')}
     const me=(ls.get('svc_portal_me')||prompt('儲存者名稱（記錄用）','Coos')||'').trim();if(me)ls.set('svc_portal_me',me);
     const names=r=>S.set.people.filter(p=>p.active&&p.name&&p.roles.includes(r)).map(p=>p.name);
     if(S.set.people.length){S.set.rsEngineers=names('rs');S.set.salesOut=names('salesOut');S.set.salesIn=names('salesIn')}
@@ -1132,6 +1176,8 @@ document.addEventListener('click',async e=>{
   if(a==='kbat'){const b=new Blob([kbat()],{type:'application/octet-stream'});const u=URL.createObjectURL(b);const x=document.createElement('a');x.href=u;x.download='kiosk_start.bat';document.body.appendChild(x);x.click();x.remove();setTimeout(()=>URL.revokeObjectURL(u),2000);toast('已下載 kiosk_start.bat');return}
   if(a==='setpw'){const p1=$('#pw1').value,p2=$('#pw2').value;if(p1.length<4){toast('密碼至少 4 碼',true);return}if(p1!==p2){toast('兩次輸入不同',true);return}
     S.set.adminHash=await sha(p1);S.unlocked=true;S.dirty=true;render();toast('記得按「儲存共用設定」才會生效');return}
+  if(a==='mypin'){await changeMyPin();return}
+  if(a==='gopin'){S.tab='settings';render();const el=$('#mypin');if(el)el.scrollIntoView({block:'center'});return}
   if(a==='unlock'){if(await sha($('#pw1').value)===S.set.adminHash){S.unlocked=true;render()}else toast('密碼錯誤',true);return}
   if(a==='lock'){readForm();S.unlocked=false;render();return}
   if(a==='reload'){if(S.dirty&&!confirm('放棄尚未儲存的修改？'))return;S.dirty=false;await loadAll();return}
@@ -1149,8 +1195,8 @@ document.addEventListener('click',async e=>{
   if(a==='padd'){S.set.people.unshift(normPerson({}));S.pq='';S.dirty=true;render();const el=document.querySelector('[data-pi="0"][data-pf="name"]');if(el)el.focus();return}
   if(a==='pdel'){const p=S.set.people[+t.dataset.i];if(p&&confirm('刪除人員「'+(p.name||'（未命名）')+'」？\n建議改為取消「啟用」，保留歷史紀錄的名稱。')){S.set.people.splice(+t.dataset.i,1);S.dirty=true;render()}return}
   if(a==='ppin'){const p=S.set.people[+t.dataset.i];if(!p)return;const v1=prompt('設定「'+p.name+'」的 PIN（4～8 位數字）');if(v1===null)return;if(!/^\d{4,8}$/.test(v1)){toast('PIN 要 4～8 位數字',true);return}
-    const v2=prompt('再輸入一次');if(v2!==v1){toast('兩次輸入不同',true);return}p.pin=await pinHash(v1);S.dirty=true;render();toast('PIN 已設定，按「儲存共用設定」後生效');return}
-  if(a==='pclr'){const p=S.set.people[+t.dataset.i];if(p&&confirm('清除「'+p.name+'」的 PIN？清除後他下次登入各系統時要重新設定。')){p.pin='';S.dirty=true;render()}return}
+    const v2=prompt('再輸入一次');if(v2!==v1){toast('兩次輸入不同',true);return}p.pin=await pinHash(v1);p.pinAt=new Date().toISOString();p.pinBy='admin';S.dirty=true;render();toast('PIN 已設定，按「儲存共用設定」後生效');return}
+  if(a==='pclr'){const p=S.set.people[+t.dataset.i];if(p&&confirm('清除「'+p.name+'」的 PIN？清除後他不能登入各系統，要由管理者在這裡重新設定。')){p.pin='';p.pinAt='';p.pinBy='';S.dirty=true;render()}return}
   if(a==='cadd'){S.set.customers.unshift(normCust({}));S.cqq='';S.cOpen={0:true};S.cgOpen=Object.assign(S.cgOpen||{},{'（未填區域）':true});S.dirty=true;render();const el=document.querySelector('[data-ci="0"][data-cf="name"]');if(el)el.focus();return}
   if(['ccadd','ccdel','ccup','cpadd','cpdel'].includes(a)){const c=S.set.customers[+t.dataset.i];if(!c)return;const k=+t.dataset.c;
     if(a==='ccadd')c.contacts.push({name:'',title:'',phones:phonesOf({})});
@@ -1197,11 +1243,13 @@ document.addEventListener('input',e=>{
     if(f==='alias')c.alias=tg.value.split(/[,，]/).map(x=>x.trim()).filter(Boolean);else if(f==='km'||f==='min'){const n=parseFloat(tg.value);c[f]=isFinite(n)?n:null}else{c[f]=tg.value;if(f==='phone')delete c.phones}}}
   if(e.target.dataset.try){const k=e.target.dataset.try;readForm();const r=testPat(S.set.formats[k].pattern,e.target.value);const el=$('#try-'+k);
     el.innerHTML=!e.target.value?'':r===null?'未設定規則':r===undefined?'<span class="badc">規則寫法有誤</span>':r?'<span class="okc">✔ 符合</span>':'<span class="badc">✖ 不符合</span>';return}
+  if(e.target.closest('#mypin'))return;  // 變更我的 PIN 的輸入框不算共用設定的修改
   if(e.target.closest('#main')&&S.tab==='settings'){S.dirty=true;const d=$('#dirty');if(d)d.textContent='　● 有未儲存的修改'}
 });
 document.addEventListener('change',e=>{
   const tg=e.target;
   if(S.tab==='quote'&&qChange(tg))return;
+  if(tg.id==='mpName'){S.mpName=tg.value;render();const el=$('#mpOld');if(el)el.focus();return}
   if(tg.type==='checkbox'&&tg.dataset.pi!==undefined){const p=S.set.people[+tg.dataset.pi];if(p){if(tg.dataset.pr){const r=tg.dataset.pr;p.roles=tg.checked?[...new Set([...p.roles,r])]:p.roles.filter(x=>x!==r)}else p[tg.dataset.pf]=tg.checked;S.dirty=true;const d=$('#dirty');if(d)d.textContent='　● 有未儲存的修改'}return}
   if(tg.tagName==='SELECT'&&tg.dataset.ci!==undefined&&tg.dataset.cf){const c=S.set.customers[+tg.dataset.ci];if(c){c[tg.dataset.cf]=tg.value;S.dirty=true;const d=$('#dirty');if(d)d.textContent='　● 有未儲存的修改'}return}
   if(tg.type==='checkbox'&&tg.dataset.ci!==undefined){const c=S.set.customers[+tg.dataset.ci];if(c){c[tg.dataset.cf]=tg.checked;S.dirty=true;const d=$('#dirty');if(d)d.textContent='　● 有未儲存的修改'}return}
