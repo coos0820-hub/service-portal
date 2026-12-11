@@ -202,7 +202,7 @@ main{min-height:0;display:grid;gap:1vw}
 
 <script>
 'use strict';
-const VER='看板 v1.6（2026-12-03）';
+const VER='看板 v1.7（2026-12-11）';
 /* ---------- 工具 ---------- */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -349,7 +349,7 @@ async function loadRsFs(){
     for(const k of Object.keys(F.cd))if(!seen.has(k)){delete F.cd[k];delete F.cm[k]}F.err='';
   }catch(e){F.err=e.message}
 }
-function rsFsOn(d,staff){return fsCases(S.rsfs.cd).filter(c=>live(c)&&c.stage!=='待安排'&&c.staff.includes(staff)&&onDay(c,d))}
+function rsFsOn(d,staff){return uniqFs(fsCases(S.rsfs.cd).filter(c=>live(c)&&c.stage!=='待安排'&&c.staff.includes(staff)&&onDay(c,d)))}
 function rsFsCard(c,d){const ih=c.r&&c.r.signal&&c.r.signal.kind==='廠內維修';const h=halfOf(c,d)||'全天';
   return `<div class="rc fsout"><b>${ih?'🏭 FS 廠內維修':'🚐 外出 FS'}</b><span>${esc(c.sc)}・${h}</span></div>`}
 async function loadRs(){
@@ -583,9 +583,14 @@ function fsCases(cd){
     c.wait=c.issue&&c.stage==='待安排'?diffD(c.issue,t):null;
     c.due=c.end?fsDue(c.end):'';c.late=c.stage==='已排程'&&!!c.due&&c.due<t;
     if(r.job){c.job=true;c.late=false;c.wait=null;c.type='內部';c.sc='［'+(r.job.cat||'內部')+'］'+(shortCust(r.cust)||r.job.subject||'')} // 內部派工（v3.3）
-    return c;
-  });
+    /* v1.7 訊息單 v3.10 分段排程：有 segs 時每一段當一張卡（各段自己的日期、人員、時段、車輛）；逾期判定仍看整張單 */
+    const sg=c.date&&Array.isArray(r.segs)?r.segs.filter(g=>g&&g.date):[];
+    if(sg.length>1)return sg.sort((a,b)=>(a.date+(a.tStart||'')).localeCompare(b.date+(b.tStart||''))).map((g,i)=>{const days=Math.min(60,Math.max(0.5,Math.round((+g.days||1)*2)/2)),slots=fsSlots(g.date,days,g.tStart);
+      return Object.assign({},c,{date:g.date,days,slots,end:slots.length?slots[slots.length-1].d:g.date,staff:(g.staff||[]).filter(Boolean),r:Object.assign({},r,{tStart:g.tStart||'',tEnd:g.tEnd||'',vehicle:g.vehicle||''}),seg:i+1,segN:sg.length})});
+    return [c];
+  }).flat();
 }
+const uniqFs=a=>[...new Map(a.map(c=>[c.fsn,c])).values()]; // v1.7 分段的單算一件
 /* 半天排程（同 Field Service v3.2）：開始日＋天數（0.5 為單位），12:00 以後開始＝從下午起 */
 function fsSlots(date,days,tStart){if(!date)return [];const m=String(tStart||'').match(/^(\d{1,2}):(\d{2})/);let u=Math.round(days*2),pm=m?(+m[1]*60+ +m[2])>=720:false,d=date;const out=[];
   while(u>0){let r=out.find(o=>o.d===d);if(!r){r={d,am:false,pm:false};out.push(r)}if(pm){r.pm=true;u--;d=addD(d,1);pm=false}else{r.am=true;u--;pm=true}}return out}
@@ -606,16 +611,16 @@ const live=c=>c.stage!=='取消'&&c.stage!=='轉系統部門';
 function custArea(name){const cs=(S.fs.set&&S.fs.set.customers)||[];const c=cs.find(x=>x.name===name);return c&&(c.area||'')}
 function timeTxt(c){const r=c.r;return (r.tStart?r.tStart+(r.tEnd?'–'+r.tEnd:''):'')}
 function chip(c,showStaff,day){const cls=fsCls(c),bd=fsBadge(c);
-  const sub=[halfOf(c,day),c.type,timeTxt(c),c.r.vehicle,showStaff?(c.staff.join('、')||'未指派'):''].filter(Boolean).join('・');
+  const sub=[c.seg?c.seg+'/'+c.segN+'段':'',halfOf(c,day),c.type,timeTxt(c),c.r.vehicle,showStaff?(c.staff.join('、')||'未指派'):''].filter(Boolean).join('・');
   return `<div class="chip ${cls}${bd?' bdg':''}" style="--c:${fsTC(c.type)}">${bd?`<i class="bd">${bd}</i>`:''}<b>${ihTag(c)?'🏭 ':''}${esc(c.sc)}</b><span>${esc(sub)}</span></div>`}
 function fsKpis(cs){
   const t=today(),ws=mondayOf(t),we=addD(ws,6);
   const pend=cs.filter(c=>c.stage==='待安排'),maxW=Math.max(0,...pend.map(c=>c.wait||0));
   const td=cs.filter(c=>live(c)&&onDay(c,t)),wk=cs.filter(c=>live(c)&&c.date&&c.end>=ws&&c.date<=we);
-  const rev=cs.filter(c=>c.stage==='待審核'),late=cs.filter(c=>c.late);
+  const rev=uniqFs(cs.filter(c=>c.stage==='待審核')),late=uniqFs(cs.filter(c=>c.late));
   kpis([['待安排',pend.length,'件',pend.length?'warn':'',pend.length?`最久 ${maxW} 天`:''],
-    ['今日出勤',td.length,'件','',`${new Set(td.flatMap(c=>c.staff)).size} 人`],
-    ['本週排程',wk.length,'件','',`${md(ws)}–${md(we)}`],
+    ['今日出勤',uniqFs(td).length,'件','',`${new Set(td.flatMap(c=>c.staff)).size} 人`],
+    ['本週排程',uniqFs(wk).length,'件','',`${md(ws)}–${md(we)}`],
     ['完工待審核',rev.length,'件'],
     ['逾期未回報',late.length,'件',late.length?'bad':'ok']]);
 }
@@ -636,7 +641,7 @@ function fsDay(m,cs){
   const t=today(),td=cs.filter(c=>live(c)&&onDay(c,t));
   const staff=fsStaff();const rows=fsRows(td,false);
   const un=td.filter(c=>!c.staff.length);const idle=staff.filter(s=>!rows.includes(s));
-  const card=c=>{const a=custArea(c.cust);const dn=c.days>1?`第 ${diffD(c.date,t)+1} 天／共 ${c.days} 天`:halfOf(c,t);
+  const card=c=>{const a=custArea(c.cust);const dn=(c.seg?`第 ${c.seg}／${c.segN} 段 `:'')+(c.days>1?`第 ${diffD(c.date,t)+1} 天／共 ${c.days} 天`:halfOf(c,t));
     return `<div class="card ${fsCls(c)}${fsBadge(c)?' bdg':''}" style="--c:${fsTC(c.type)}">${fsBadge(c)?`<i class="bd">${fsBadge(c)}</i>`:''}<b>${ihTag(c)}${esc(c.sc)}</b><div class="m">${[c.type,timeTxt(c),c.r.vehicle?'🚐 '+c.r.vehicle:'',a?'📍'+a:'',dn,c.staff.length>1?'同行 '+c.staff.length+' 人':''].filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join('')}</div></div>`};
   let h=rows.map(s=>`<div class="dr"><div class="nm">${esc(s)}${nmTag(s)}</div><div class="cards">${td.filter(c=>c.staff.includes(s)).map(card).join('')}</div></div>`).join('');
   if(un.length)h+=`<div class="dr"><div class="nm" style="color:var(--warn)">未指派</div><div class="cards">${un.map(card).join('')}</div></div>`;
@@ -676,7 +681,7 @@ function fsMonth(m,cs){
   const cells=days.map(d=>{const x=vis.filter(c=>onDay(c,d)).sort((a,b)=>a.sc.localeCompare(b.sc));
     const more=x.length>per+1?x.length-per:0;const show=more?x.slice(0,per):x;
     return `<div class="${d.slice(0,7)!==mk?'om':''} ${d===t?'td':''} ${isWE(d)?'we':''}"><div class="dn"><span>${+d.slice(8)}</span>${x.length?`<span>${x.length}</span>`:''}</div>${show.map(c=>`<div class="chip ${fsCls(c)}${fsBadge(c)?' bdg':''}" style="--c:${fsTC(c.type)}">${fsBadge(c)?`<i class="bd">${fsBadge(c)}</i>`:''}<b>${esc(c.sc)}${c.staff.length?' <span style="display:inline;color:#fff;opacity:.85;font-weight:400">'+esc(c.staff.join('、'))+'</span>':''}</b></div>`).join('')}${more?`<div class="more">＋${more} 件</div>`:''}</div>`}).join('');
-  const mc=vis.filter(c=>c.date.slice(0,7)===mk||c.end.slice(0,7)===mk);
+  const mc=uniqFs(vis.filter(c=>c.date.slice(0,7)===mk||c.end.slice(0,7)===mk));
   m.style.gridTemplateColumns='1fr';
   m.innerHTML=`<div class="pn"><h2>${+mk.slice(5)} 月排程 <small>共 ${mc.length} 件</small><span style="flex:1"></span><span class="lg" style="margin:0">${fsLegend()}</span></h2>
     <div class="cal" style="grid-template-columns:repeat(5,minmax(0,1fr)) repeat(2,minmax(0,.62fr));grid-template-rows:auto repeat(${weeks},minmax(0,1fr))">${hd}${cells}</div></div>`;

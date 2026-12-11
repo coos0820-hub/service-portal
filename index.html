@@ -116,7 +116,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.29 (2026-12-11)';
+const VER='v1.30 (2026-12-11)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -371,7 +371,7 @@ function summarize(key){
     return {stats:[['未結案',open.length],['A 級未結',open.filter(c=>c.severity==='A').length,open.some(c=>c.severity==='A')],['本月新增',cs.filter(c=>String(c.receivedAt||'').startsWith(m)).length]],last:toTs(d.updatedAt)||r.mod}}
   if(k==='fs'&&d.v2){const cs=Object.values(d.cases).map(c=>({...c,stage:c.stage||(String(c.type||'').trim()==='此單作廢'?'取消':'待安排')}));const cnt=st=>cs.filter(c=>c.stage===st).length;
     const mon=new Date();mon.setDate(mon.getDate()-((mon.getDay()+6)%7));const ws=ymd(mon);mon.setDate(mon.getDate()+6);const we=ymd(mon);
-    const wk=cs.filter(c=>c.date&&c.date<=we&&c.date>=ws&&!['取消','轉系統部門'].includes(c.stage)).length;
+    const wk=cs.filter(c=>c.date&&((c.date<=we&&c.date>=ws)||(Array.isArray(c.segs)&&c.segs.some(g=>g&&g.date>=ws&&g.date<=we)))&&!['取消','轉系統部門'].includes(c.stage)).length; // v1.30 分段的單：任一段在本週就算
     const last=Math.max(0,...cs.map(c=>toTs(c.updatedAt)));
     return {stats:[['待安排',cnt('待安排'),cnt('待安排')>0],['本週排程',wk],['完工待審核',cnt('待審核')]],last:last||r.mod}}
   if(k==='fs'){const cs=Object.values(d.cases||{});const cnt=st=>cs.filter(c=>(c.stage||'待安排')===st).length;
