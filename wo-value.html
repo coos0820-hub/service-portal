@@ -66,7 +66,7 @@ a.wo{color:var(--acc);text-decoration:none}
 <div class="card noprint">
   <h3>① 資料來源 <span class="hint">（第一次選好後這台電腦會記住；只讀取，只有「設定」會寫 <code>wo_check_settings.json</code>）</span></h3>
   <table class="src">
-    <tr><td>60_報價預估</td><td><span class="st" id="st-q">未選</span><div class="hint">SharePoint <code>60_報價預估</code>；凌越匯出檔放在裡面的 <code>凌越匯出</code> 子資料夾（沒有「貨品編號:WO… 到 WO…」條件的檔會拒絕讀取）</div></td><td><button class="btn" data-pick="q">選擇資料夾</button></td></tr>
+    <tr><td>60_報價預估</td><td><span class="st" id="st-q">未選</span><div class="hint">SharePoint <code>60_報價預估</code>；凌越匯出檔直接放在裡面的 <code>凌越匯出</code> 子資料夾（檔案裡只要有一列不是 WO 貨品，整個檔拒絕讀取）</div></td><td><button class="btn" data-pick="q">選擇資料夾</button></td></tr>
     <tr><td>共用設定</td><td><span class="st" id="st-sh">未選</span><div class="hint"><code>01_共用設定\共用設定.json</code>（登入、型號、客戶別名；只讀）</div></td><td><button class="btn" data-pick="sh">選擇檔案</button></td></tr>
     <tr><td>RCPR_WSCS</td><td><span class="st" id="st-rcpr">未選</span><div class="hint"><code>&amp;職代用\RCPR_WSCS_ServiceCoordinator_*.xlsb</code>（工單：客戶、型號、保固判定、狀態、結案日）</div></td><td><button class="btn" data-pick="rcpr">選擇檔案</button></td></tr>
     <tr><td>報工共用檔</td><td><span class="st" id="st-rep">未選</span><div class="hint">SharePoint <code>10_報工\報工_shared.json</code>（實際工時）</div></td><td><button class="btn" data-pick="rep">選擇檔案</button></td></tr>
@@ -106,7 +106,7 @@ t.sheetStubs=true}if(t.type=="array"){t.type="binary";var a=xk(e,t);t.type="arra
 </script>
 <script>
 'use strict';
-const VER='v0.1.0 (2026-12-14)';
+const VER='v0.1.1 (2026-12-14)';
 document.getElementById('ver').textContent=VER;
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -195,25 +195,23 @@ function parseLY(buf,fname){
   const wb=XLSX.read(new Uint8Array(buf),{type:'array'});
   const ws=wb.Sheets[wb.SheetNames[0]];if(!ws)throw new Error(fname+'：沒有工作表');
   const A=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:null});
-  let hi=-1,cond='',per=null;
+  let hi=-1,per=null;
   for(let i=0;i<Math.min(A.length,30);i++){const r=A[i]||[];const line=r.map(sv).filter(Boolean).join(' ');
-    if(nz(r[0])==='貨品編號'||r.some(c=>nz(c)==='貨品編號')){hi=i;break}
-    if(/貨品編號/.test(line))cond+=line+' ';
+    if(r.some(c=>nz(c)==='貨品編號')){hi=i;break}
     if(/單據日期/.test(line)){const ds=line.match(/\d{4}[\/\-.]\d{1,2}[\/\-.]\d{1,2}/g)||[];if(ds.length>=2)per={from:dStr(ds[0]),to:dStr(ds[1])}}}
   if(hi<0)throw new Error(fname+'：找不到「貨品編號」欄名列，不是貨品利潤統計表');
-  /* 安全檢查：一定要有「貨品編號:WO… 到 WO…」條件，防止誤匯全公司資料 */
-  if(!/貨品編號\s*[:：]\s*WO\d+\s*到\s*WO\d+/i.test(cond))return {refused:true};
   if(!per)throw new Error(fname+'：找不到「單據日期:… 到 …」條件列');
   const hdr=(A[hi]||[]).map(nz);const ci={};
   for(const[k,n]of Object.entries(LY_COL)){const i=hdr.indexOf(nz(n));if(i>=0)ci[k]=i}
   const miss=Object.keys(LY_COL).filter(k=>ci[k]==null);
   if(miss.length)throw new Error(fname+'：找不到欄位「'+miss.map(k=>LY_COL[k]).join('、')+'」');
-  const rows=[];let skip=0;
+  /* 安全檢查（v0.1.1）：每一列貨品編號都必須是 WO 開頭；有任何一列不是（例如零件、耗材）＝可能是全公司銷貨 → 整個檔拒絕讀取，一列都不用 */
+  const rows=[];
   for(let i=hi+1;i<A.length;i++){const r=A[i]||[];const wo=sv(r[ci.wo]).toUpperCase();
     if(!wo||/^合計/.test(wo))continue;
-    if(!/^WO\d+$/.test(wo)){skip++;continue}
+    if(!/^WO\d+$/.test(wo))return {refused:true,why:'第 '+(i+1)+' 列不是 WO 貨品'};
     rows.push({wo,name:sv(r[ci.name]),sq:nv(r[ci.sq]),rq:nv(r[ci.rq]),tq:nv(r[ci.tq]),amt:nv(r[ci.amt]),disc:nv(r[ci.disc])})}
-  return {per,rows,skip};
+  return {per,rows};
 }
 async function loadLY(ask){
   const d=H.q;if(!d)throw new Error('60_報價預估：還沒選擇');
@@ -225,7 +223,7 @@ async function loadLY(ask){
     try{const f=await withTO(h.getFile(),15000);if(!f.size){errs.push(name+'：檔案是空的（0 KB）');continue}
       const key=name+f.lastModified+f.size;let p=(CACHE.ly||{})[key];
       if(!p){p=parseLY(await f.arrayBuffer(),name);CACHE.ly=CACHE.ly||{};CACHE.ly[key]=p}
-      if(p.refused){refused.push(name);continue}
+      if(p.refused){refused.push(name+'（'+p.why+'）');continue}
       files.push({name,...p})}
     catch(e){errs.push(e.message.startsWith(name)?e.message:name+'：'+e.message)}
   }
@@ -465,11 +463,11 @@ async function run(ask){
   const msgs=[],bad=[];
   await loadSettings(ask);
   const L=await loadLY(ask);
-  if(L.refused.length)bad.push('以下檔案沒有「貨品編號:WO… 到 WO…」條件，<b>拒絕讀取</b>（可能是全公司銷貨，請刪除，不要放在這裡）：'+L.refused.map(esc).join('、'));
+  if(L.refused.length)bad.push('以下檔案含有不是 WO 的貨品，<b>整個檔拒絕讀取</b>（可能是全公司銷貨，請刪除，不要放在這裡；匯出時貨品編號一定要填 WO 範圍）：'+L.refused.map(esc).join('、'));
   if(L.errs.length)bad.push('讀不到的檔：'+L.errs.map(esc).join('；'));
-  if(L.ov.length)throw new Error('凌越匯出檔的單據日期重疊，同一筆銷貨會算兩次：'+L.ov.join('；')+'。請刪掉重複的檔再讀取。');
-  if(!L.files.length)throw new Error('「'+LY_DIR+'」裡沒有可用的凌越 WO 匯出檔');
-  if(L.files.some(f=>f.skip))msgs.push('匯出檔裡有 '+L.files.reduce((t,f)=>t+f.skip,0)+' 列不是 WO 開頭，已略過');
+  const badHtml=()=>bad.map(x=>`<div class="badbox">${x}</div>`).join('');
+  if(L.ov.length){$('#msgs').innerHTML=badHtml();throw new Error('凌越匯出檔的單據日期重疊，同一筆銷貨會算兩次：'+L.ov.join('；')+'。請刪掉重複的檔再讀取。')}
+  if(!L.files.length){$('#msgs').innerHTML=badHtml();throw new Error('「'+LY_DIR+'」裡沒有可用的凌越 WO 匯出檔'+(bad.length?'（原因見上方紅字）':'（資料夾裡沒有 .xlsx／.xls 檔；檔案要直接放在「'+LY_DIR+'」裡，不要再分子資料夾）'))}
   const J=await loadJobs(ask);
   const rf=await readFile('rep',ask);const rk=rf.name+rf.lastModified;
   if(!CACHE.rep||CACHE.rep.key!==rk)CACHE.rep={key:rk,R:repByWo(parseRep(await rf.text()))};
@@ -481,7 +479,7 @@ async function run(ask){
   $('#msgs').innerHTML=bad.map(x=>`<div class="badbox">${x}</div>`).join('')+msgs.map(x=>`<div class="warnbox">${esc(x)}</div>`).join('');
   render();
 }
-$('#go').onclick=async()=>{const b=$('#go');b.disabled=true;try{await run(true)}catch(e){$('#msgs').innerHTML=`<div class="badbox">✖ ${esc(e.message)}</div>`;RES=null;render();console.error(e)}finally{b.disabled=false}};
+$('#go').onclick=async()=>{const b=$('#go');b.disabled=true;$('#msgs').innerHTML='';try{await run(true)}catch(e){$('#msgs').insertAdjacentHTML('beforeend',`<div class="badbox">✖ ${esc(e.message)}</div>`);RES=null;render();console.error(e)}finally{b.disabled=false}};
 {const t=new Date(),lm=ymAdd(t.getFullYear()+'-'+pad(t.getMonth()+1),-1);$('#m1').value=LS.get('wv_m1')||'2026-11';$('#m2').value=LS.get('wv_m2')||lm}
 
 /* ================= 登入：管理者＝入口網站管理密碼；其他人＝共用設定 PIN，角色＝報價設定 roles（同報價預估） ================= */
