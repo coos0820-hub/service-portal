@@ -117,7 +117,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.31 (2026-12-14)';
+const VER='v1.32 (2026-12-14)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -932,7 +932,7 @@ function vQuote(){
   const tabs=[['new','新增預估'],['hist','歷史報價 '+Q.list.filter(q=>!q.deleted).length],...(adm?[['set','設定']]:[])];
   if(Q.tab==='set'&&!adm)Q.tab='new';
   return `<div class="row" style="margin-bottom:10px"><div class="stabs" style="margin:0">${tabs.map(([k,n])=>`<button data-act="qtab" data-k="${k}" class="${Q.tab===k?'on':''}">${n}</button>`).join('')}</div>
-    <span style="flex:1"></span><span class="hint">登入：${esc(w.name||'管理者')}</span><button class="btn sm" data-act="qlogout">登出</button><button class="btn sm" data-act="qreload">↻</button></div>
+    <a class="btn sm" href="wo-value.html" target="_blank" rel="noopener" title="凌越 WO 銷貨 ÷ 報工工時；RCPR 對照漏開票（v1.32）">📈 產值／開票</a><span style="flex:1"></span><span class="hint">登入：${esc(w.name||'管理者')}</span><button class="btn sm" data-act="qlogout">登出</button><button class="btn sm" data-act="qreload">↻</button></div>
     ${Q.setBad?`<div class="banner bad"><b>⛔ 報價設定檔讀不到，費率暫時不能用、也不能儲存設定</b><span>${esc(QSET_FILE)}：${esc(Q.setBad)}</span></div><div class="card">${FIX_STEPS('60_報價預估',QSET_FILE)}</div>`:!Q.setExists?`<div class="banner">還沒有報價設定（費率都是 0）。${adm?'請到「設定」頁填入費率後儲存。':'請管理者到「設定」頁填入費率。'}</div>`:''}
     ${Q.tab==='set'?qSetView():Q.tab==='hist'?qHistView():qNewView()}`;
 }
