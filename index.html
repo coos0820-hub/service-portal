@@ -117,7 +117,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.32 (2026-12-14)';
+const VER='v1.33 (2026-12-15)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -1081,7 +1081,7 @@ function qInput(tg){
   if(tg.dataset.qpf){const p=Q.f.procs[+tg.dataset.i];if(p){p[tg.dataset.qpf]=tg.value;p._m=true}qLive();return true}
   if(tg.dataset.qs){Q.set[tg.dataset.qs]=tg.value;return true}
   if(tg.dataset.qk){const it=Q.set[tg.dataset.qk][+tg.dataset.i];if(it){const f=tg.dataset.f;it[f]=f==='models'?tg.value.split(/[,，、]/).map(x=>x.trim()).filter(Boolean):tg.value}return true}
-  if(tg.id==='qhq'){Q.hq=tg.value;render();const el=$('#qhq');if(el){el.focus();el.setSelectionRange(el.value.length,el.value.length)}return true}
+  if(tg.id==='qhq'){if(Q.hq===tg.value)return true;const pos=tg.selectionStart;Q.hq=tg.value;render();searchRefocus('qhq',pos);return true}
   return false;
 }
 /* 輸入時只更新金額，不重畫整頁（避免游標跳掉） */
@@ -1234,10 +1234,15 @@ document.addEventListener('click',async e=>{
   if(a==='chpw'){const p1=$('#npw1').value,p2=$('#npw2').value;if(p1.length<4){toast('密碼至少 4 碼',true);return}if(p1!==p2){toast('兩次輸入不同',true);return}
     readForm();S.set.adminHash=await sha(p1);S.dirty=true;render();toast('按「儲存共用設定」後生效');return}
 });
+// 搜尋框：輸入法（注音、倉頡等）選字中不重畫畫面，選好字（compositionend）才篩選；重畫後游標留在原位置
+const SEARCH_IDS=['pq','cqq','qhq'];
+function searchRefocus(id,pos){const el=document.getElementById(id);if(el){el.focus();const n=Math.min(pos==null?el.value.length:pos,el.value.length);el.setSelectionRange(n,n)}}
+document.addEventListener('compositionend',e=>{const tg=e.target;if(tg&&SEARCH_IDS.includes(tg.id))setTimeout(()=>{if(document.body.contains(tg))tg.dispatchEvent(new Event('input',{bubbles:true}))},0)});
 document.addEventListener('input',e=>{
   const tg=e.target;
+  if(SEARCH_IDS.includes(tg.id)&&e.isComposing)return;
   if(S.tab==='quote'&&qInput(tg))return;
-  if(tg.id==='pq'||tg.id==='cqq'){S[tg.id]=tg.value;render();const el=document.getElementById(tg.id);if(el){el.focus();el.setSelectionRange(el.value.length,el.value.length)}return}
+  if(tg.id==='pq'||tg.id==='cqq'){if(S[tg.id]===tg.value)return;const pos=tg.selectionStart;S[tg.id]=tg.value;render();searchRefocus(tg.id,pos);return}
   if(tg.dataset.pi!==undefined&&tg.dataset.pf&&tg.type!=='checkbox'){const p=S.set.people[+tg.dataset.pi];if(p){const f=tg.dataset.pf;p[f]=f==='alias'?tg.value.split(/[,，]/).map(x=>x.trim()).filter(Boolean):tg.value}}
   if(tg.dataset.ci!==undefined&&tg.dataset.cc!==undefined){const c=S.set.customers[+tg.dataset.ci];if(c){const x=c.contacts[+tg.dataset.cc];if(x){if(tg.dataset.cp!==undefined){const p=x.phones[+tg.dataset.cp];if(p)p[tg.dataset.cx]=tg.value}else x[tg.dataset.cx]=tg.value}}}
   if(tg.dataset.ci!==undefined&&tg.dataset.cf&&tg.type!=='checkbox'){const c=S.set.customers[+tg.dataset.ci];if(c){const f=tg.dataset.cf;
