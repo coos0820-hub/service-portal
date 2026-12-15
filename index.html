@@ -117,7 +117,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.33 (2026-12-15)';
+const VER='v1.34 (2026-12-15)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -125,7 +125,8 @@ const BUILTIN=[
  {k:'teardown',name:'三地共用',     code:'20', color:'var(--c-teardown)',match:/三地|拆解|teardown/i,   desc:'拆解照片與備註，拆解區、組裝區、辦公室共用'},
  {k:'fs',      name:'Field Service',code:'30', color:'var(--c-fs)',      match:/field|^\d*_?fs\b|排程/i, desc:'訊息單開立、排程、完工報告與結案'},
  {k:'cq',      name:'客戶問題點',   code:'40', color:'var(--c-cq)',      match:/客戶問題|客訴|issue/i,   desc:'客訴受理、調查、對策與結案，月報中英切換'},
- {k:'rs',      name:'Repair Shop',  code:'50', color:'#8e44ad',          match:/repair|維修排程|^\d*_?rs\b/i, desc:'工業／半導體維修排程、站別進度與看板'}];
+ {k:'rs',      name:'Repair Shop',  code:'50', color:'#8e44ad',          match:/repair|維修排程|^\d*_?rs\b/i, desc:'工業／半導體維修排程、站別進度與看板'},
+ {k:'sop',     name:'線上 SOP',     code:'70', color:'#00897B',          match:/^\d*_?sop\b|線上\s*sop|作業標準/i, desc:'電子版作業標準書，機種 → 製程 → SOP，組裝區內網 PC 查看'}]; // v1.34
 let SYS=BUILTIN.map(x=>({...x,kind:x.k}));
 const reEsc=t=>String(t).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 /* 共用設定 systems → 首頁卡片清單（沒有就用內建清單） */
@@ -137,7 +138,7 @@ const SYSB=BUILTIN.map(x=>({...x,kind:x.k}));   // 內建系統：讀資料夾�
 let SYSALL=[...SYSB];
 function buildSys(){
   const h=getHome();
-  const custom=(h.custom||[]).filter(c=>c&&c.k).map(c=>({k:c.k,kind:'link',name:c.name||'連結',code:'',color:c.color||'#55616f',desc:c.desc||'',link:c.link||'',match:/$^/}));
+  const custom=(h.custom||[]).filter(c=>c&&c.k&&!/coos0820-hub\.github\.io\/online-sop/i.test(String(c.link||''))).map(c=>({k:c.k,kind:'link',name:c.name||'連結',code:'',color:c.color||'#55616f',desc:c.desc||'',link:c.link||'',match:/$^/}));
   SYSALL=[...SYSB,...custom];
   const ord=k=>{const i=(h.order||[]).indexOf(k);return i<0?1000+SYSALL.findIndex(x=>x.k===k):i};
   SYS=SYSALL.filter(x=>!(h.hidden||[]).includes(x.k)).sort((a,b)=>ord(a.k)-ord(b.k));
@@ -176,7 +177,7 @@ async function pinHash(v){const b=await crypto.subtle.digest('SHA-256',new TextE
 const WEBLINK=()=>/\.github\.io$/i.test(location.hostname);
 const MODE=()=>localStorage.getItem('svc_portal_mode')==='each'?'each':'root';
 const EACH_KEYS=()=>['settings','quote',...SYSB.map(s=>s.k)];
-const DEF_LINKS={report:'https://coos0820-hub.github.io/Service-time-reporting/',fs:'https://coos0820-hub.github.io/Field-service/',cq:'https://coos0820-hub.github.io/Customer-issue/',teardown:'',rs:'https://coos0820-hub.github.io/Repair-shop/'};
+const DEF_LINKS={report:'https://coos0820-hub.github.io/Service-time-reporting/',fs:'https://coos0820-hub.github.io/Field-service/',cq:'https://coos0820-hub.github.io/Customer-issue/',teardown:'',rs:'https://coos0820-hub.github.io/Repair-shop/',sop:'https://coos0820-hub.github.io/Online-SOP/'};
 
 /* ---------- 小工具 ---------- */
 const $=s=>document.querySelector(s);
@@ -343,6 +344,7 @@ async function loadAll(){
       cq:async d=>(await cqV2(d))||findFile(d,x=>x&&x.app==='CQ'&&Array.isArray(x.cases),1,'客戶問題點資料.json'),
       fs:async d=>(await fsV2(d))||findFile(d,(x,n)=>n==='fs_schedule.json'||(x&&x.cases&&x.settings&&typeof x.cases==='object'&&!Array.isArray(x.cases)),2,'fs_schedule.json'),
       rs:async d=>findFile(d,x=>x&&x.app==='repair-shop-kiosk',1,'rs_kiosk.json'),
+      sop:sopScan,
       teardown:async d=>{let n=0;for await(const [nm,h] of d.entries())if(h.kind==='directory'&&!/^[.#]/.test(nm))n++;return {name:'(資料夾)',data:{folders:n},mod:0}}
     };
     await Promise.all(SYSB.map(async s=>{const d=S.dirs[s.k];if(!d||!jobs[s.kind])return;
@@ -351,6 +353,16 @@ async function loadAll(){
     S.loadedAt=Date.now();setStat();
   }catch(e){setStat('讀取失敗',true);toast('讀取失敗：'+e.message,true)}
   S.loading=false;S.check=null;render();
+}
+/* v1.34 線上 SOP：只讀 docs\<id>\rNN.json（不寫入 70）；docs 不存在＝還沒有 SOP */
+async function sopScan(d){
+  let docs;try{docs=await d.getDirectoryHandle('docs')}catch(e){if(e.name==='NotFoundError')return {name:'(尚無 SOP)',data:{docs:[],bad:0},mod:0};throw e}
+  const out=[];let bad=0;
+  for await(const [id,dh] of docs.entries()){if(dh.kind!=='directory'||/^[._#]/.test(id))continue;
+    const revs=[];for await(const [fn,fh] of dh.entries()){if(fh.kind!=='file'||!/^r\d+\.json$/.test(fn))continue;
+      try{const f=await fh.getFile();const j=JSON.parse(await f.text());if(!j||j.app!=='sop-doc')throw 0;revs.push({st:j.status,fam:j.family||'',at:toTs(j.updatedAt)||f.lastModified})}catch(e){bad++}}
+    if(revs.length)out.push({eff:revs.some(r=>r.st==='effective'),pend:revs.some(r=>r.st==='pending'),fam:(revs.find(r=>r.fam)||{}).fam||'',at:Math.max(...revs.map(r=>r.at||0))})}
+  return {name:'docs（'+out.length+' 份）',data:{docs:out,bad},mod:0};
 }
 function setStat(t,warn){const el=$('#rstat');
   if(t){el.textContent=t;el.className='rstat'+(warn?' warn':'');return}
@@ -381,6 +393,9 @@ function summarize(key){
     const last=Math.max(0,...cs.map(c=>toTs(c.updatedAt)));
     return {stats:[['已排程',cnt('已排程')],['本週排程',wk],['完成待報告',cnt('已完成待報告'),cnt('已完成待報告')>0]],last:last||r.mod,note:'待安排件數在業務 Excel，入口不讀取'}}
   if(k==='teardown')return {stats:[['子資料夾',d.folders]],last:0,note:'系統建置中'};
+  if(k==='sop'){const eff=d.docs.filter(x=>x.eff),pend=d.docs.filter(x=>x.pend).length;const fc={};eff.forEach(x=>{const f=x.fam||'其他';fc[f]=(fc[f]||0)+1});
+    const note=(eff.length?Object.entries(fc).map(([f,n])=>f+' '+n+' 份').join('・'):'還沒有生效的 SOP')+(d.bad?'；'+d.bad+' 個版本檔讀不到':'');
+    return {stats:[['生效 SOP',eff.length],['待核准',pend,pend>0]],last:Math.max(0,...d.docs.map(x=>x.at)),note}}
 }
 
 /* ---------- 畫面 ---------- */
