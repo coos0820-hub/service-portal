@@ -100,6 +100,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 .ced label{font-size:12px;color:#6b7785;display:flex;flex-direction:column;gap:2px}.ced input[type=text]{width:100%;padding:4px 6px;font-size:13px}.ced .w2{grid-column:span 2}
 .mbody{padding:8px 10px 12px 34px;border-bottom:1px solid var(--line)}.mchip{display:inline-flex;align-items:center;gap:4px;background:#eef3fa;border:1px solid #d5e0ee;border-radius:12px;padding:2px 4px 2px 10px;font-size:12.5px;font-family:Consolas,monospace;margin:0 6px 6px 0}
 .mchip button{border:none;background:none;color:#a33;cursor:pointer;font-size:13px;padding:0 4px}.fh .ib{border:1px solid var(--line);background:#fff;border-radius:5px;font-size:12px;padding:1px 7px;cursor:pointer;font-weight:400}
+.lamp{font-style:normal;font-size:12px;font-weight:700;border-radius:10px;padding:1px 9px;margin:0 auto 0 8px}.lamp.r{background:#dc2626;color:#fff}.lamp.y{background:#fbbf24;color:#422006}.lamp.g{background:#16a34a;color:#fff}
 .rolecb{display:inline-flex;align-items:center;gap:2px;margin-right:6px;font-size:12px;white-space:nowrap}
 </style>
 </head>
@@ -117,7 +118,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.34 (2026-12-15)';
+const VER='v1.35 (2026-12-23)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -126,7 +127,8 @@ const BUILTIN=[
  {k:'fs',      name:'Field Service',code:'30', color:'var(--c-fs)',      match:/field|^\d*_?fs\b|排程/i, desc:'訊息單開立、排程、完工報告與結案'},
  {k:'cq',      name:'客戶問題點',   code:'40', color:'var(--c-cq)',      match:/客戶問題|客訴|issue/i,   desc:'客訴受理、調查、對策與結案，月報中英切換'},
  {k:'rs',      name:'Repair Shop',  code:'50', color:'#8e44ad',          match:/repair|維修排程|^\d*_?rs\b/i, desc:'工業／半導體維修排程、站別進度與看板'},
- {k:'sop',     name:'線上 SOP',     code:'70', color:'#00897B',          match:/^\d*_?sop\b|線上\s*sop|作業標準/i, desc:'電子版作業標準書，機種 → 製程 → SOP，組裝區內網 PC 查看'}]; // v1.34
+ {k:'sop',     name:'線上 SOP',     code:'70', color:'#00897B',          match:/^\d*_?sop\b|線上\s*sop|作業標準/i, desc:'電子版作業標準書，機種 → 製程 → SOP，組裝區內網 PC 查看'},
+ {k:'fire',    name:'消防管理',     code:'85', color:'#b91c1c',          match:/消防/, desc:'自衛消防訓練、每月檢查、檢修申報與法規期限'}]; // v1.35
 let SYS=BUILTIN.map(x=>({...x,kind:x.k}));
 const reEsc=t=>String(t).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
 /* 共用設定 systems → 首頁卡片清單（沒有就用內建清單） */
@@ -177,7 +179,7 @@ async function pinHash(v){const b=await crypto.subtle.digest('SHA-256',new TextE
 const WEBLINK=()=>/\.github\.io$/i.test(location.hostname);
 const MODE=()=>localStorage.getItem('svc_portal_mode')==='each'?'each':'root';
 const EACH_KEYS=()=>['settings','quote',...SYSB.map(s=>s.k)];
-const DEF_LINKS={report:'https://coos0820-hub.github.io/Service-time-reporting/',fs:'https://coos0820-hub.github.io/Field-service/',cq:'https://coos0820-hub.github.io/Customer-issue/',teardown:'',rs:'https://coos0820-hub.github.io/Repair-shop/',sop:'https://coos0820-hub.github.io/Online-SOP/'};
+const DEF_LINKS={report:'https://coos0820-hub.github.io/Service-time-reporting/',fs:'https://coos0820-hub.github.io/Field-service/',cq:'https://coos0820-hub.github.io/Customer-issue/',teardown:'',rs:'https://coos0820-hub.github.io/Repair-shop/',sop:'https://coos0820-hub.github.io/Online-SOP/',fire:'https://coos0820-hub.github.io/Fire-safety/'};
 
 /* ---------- 小工具 ---------- */
 const $=s=>document.querySelector(s);
@@ -345,6 +347,7 @@ async function loadAll(){
       fs:async d=>(await fsV2(d))||findFile(d,(x,n)=>n==='fs_schedule.json'||(x&&x.cases&&x.settings&&typeof x.cases==='object'&&!Array.isArray(x.cases)),2,'fs_schedule.json'),
       rs:async d=>findFile(d,x=>x&&x.app==='repair-shop-kiosk',1,'rs_kiosk.json'),
       sop:sopScan,
+      fire:fireScan,
       teardown:async d=>{let n=0;for await(const [nm,h] of d.entries())if(h.kind==='directory'&&!/^[.#]/.test(nm))n++;return {name:'(資料夾)',data:{folders:n},mod:0}}
     };
     await Promise.all(SYSB.map(async s=>{const d=S.dirs[s.k];if(!d||!jobs[s.kind])return;
@@ -363,6 +366,13 @@ async function sopScan(d){
       try{const f=await fh.getFile();const j=JSON.parse(await f.text());if(!j||j.app!=='sop-doc')throw 0;revs.push({st:j.status,fam:j.family||'',at:toTs(j.updatedAt)||f.lastModified})}catch(e){bad++}}
     if(revs.length)out.push({eff:revs.some(r=>r.st==='effective'),pend:revs.some(r=>r.st==='pending'),fam:(revs.find(r=>r.fam)||{}).fam||'',at:Math.max(...revs.map(r=>r.at||0))})}
   return {name:'docs（'+out.length+' 份）',data:{docs:out,bad},mod:0};
+}
+/* v1.35 消防管理：只讀 fire_status.json（工作名稱、期限，沒有姓名電話） */
+async function fireScan(d){
+  let fh;try{fh=await d.getFileHandle('fire_status.json')}catch(e){if(e.name==='NotFoundError')throw new Error('還沒有資料，請先開啟消防管理系統並儲存一次');throw e}
+  const f=await fh.getFile();let j;try{j=JSON.parse((await f.text()).replace(/^\uFEFF/,''))}catch(e){throw new Error('fire_status.json 內容不完整')}
+  if(!j||j.app!=='fire-status'||!Array.isArray(j.items))throw new Error('fire_status.json 格式不符');
+  return {name:'fire_status.json',data:j,mod:f.lastModified};
 }
 function setStat(t,warn){const el=$('#rstat');
   if(t){el.textContent=t;el.className='rstat'+(warn?' warn':'');return}
@@ -393,6 +403,9 @@ function summarize(key){
     const last=Math.max(0,...cs.map(c=>toTs(c.updatedAt)));
     return {stats:[['已排程',cnt('已排程')],['本週排程',wk],['完成待報告',cnt('已完成待報告'),cnt('已完成待報告')>0]],last:last||r.mod,note:'待安排件數在業務 Excel，入口不讀取'}}
   if(k==='teardown')return {stats:[['子資料夾',d.folders]],last:0,note:'系統建置中'};
+  if(k==='fire'){const L=d.items.filter(x=>x&&/^\d{4}-\d{2}-\d{2}$/.test(x.d)).map(x=>({...x,n:String(x.n||''),left:Math.round((new Date(x.d+'T00:00')-new Date(t+'T00:00'))/864e5)})).sort((a,b)=>a.left-b.left);
+    const over=L.filter(x=>x.left<0),soon=L.filter(x=>x.left>=0&&x.left<=(+x.l||0)),nx=L[0];
+    return {light:over.length?'r':soon.length?'y':'g',stats:[['逾期',over.length,over.length>0],['即將到期',soon.length]],last:toTs(d.at)||r.mod,note:nx?(nx.left<0?'最早逾期：':'最近期限：')+nx.d.slice(5).replace('-','/')+' '+nx.n+(nx.left<0?'（逾期 '+(-nx.left)+' 天）':nx.left===0?'（今天）':'（剩 '+nx.left+' 天）'):'沒有待辦期限'}}
   if(k==='sop'){const eff=d.docs.filter(x=>x.eff),pend=d.docs.filter(x=>x.pend).length;const fc={};eff.forEach(x=>{const f=x.fam||'其他';fc[f]=(fc[f]||0)+1});
     const note=(eff.length?Object.entries(fc).map(([f,n])=>f+' '+n+' 份').join('・'):'還沒有生效的 SOP')+(d.bad?'；'+d.bad+' 個版本檔讀不到':'');
     return {stats:[['生效 SOP',eff.length],['待核准',pend,pend>0]],last:Math.max(0,...d.docs.map(x=>x.at)),note}}
@@ -444,7 +457,7 @@ function vHome(){
     let lastT=sm&&sm.last?'更新 '+fDT(sm.last):(found?'資料夾：'+esc(S.dirs[s.k].name):'');
     if(MODE()==='each'&&s.kind!=='link')lastT+=` <button class="btn sm" data-act="pickeach" data-k="${s.k}" title="${found?'目前：'+esc(S.dirs[s.k].name):''}">${S.each[s.k]?'更換資料夾':'指定資料夾'}</button>${S.each[s.k]?` <button class="btn sm" data-act="cleareach" data-k="${s.k}">清除</button>`:''}`;
     const idxWarn=found&&info.index===false&&MODE()!=='each'&&!WEBLINK()?' <span class="wrnc">（資料夾內沒有 index.html）</span>':'';
-    return `<div class="tile" style="--c:${s.color}" data-k="${esc(s.k)}" ${E?'draggable="true"':''}>${E?`<button class="tx" data-act="hhide" data-k="${esc(s.k)}" title="從首頁移除">✕</button>`:''}<div class="tt">${E?'<span class="grip">⋮⋮</span>':''}<b>${esc(s.name)}</b><span>${s.code}</span></div>
+    return `<div class="tile" style="--c:${s.color}" data-k="${esc(s.k)}" ${E?'draggable="true"':''}>${E?`<button class="tx" data-act="hhide" data-k="${esc(s.k)}" title="從首頁移除">✕</button>`:''}<div class="tt">${E?'<span class="grip">⋮⋮</span>':''}<b>${esc(s.name)}</b>${sm&&sm.light?`<i class="lamp ${sm.light}" title="${{r:'有逾期',y:'即將到期',g:'正常'}[sm.light]}">${{r:'逾期',y:'即將到期',g:'正常'}[sm.light]}</i>`:''}<span>${s.code}</span></div>
       <div class="desc">${esc(s.desc)}</div>${body}
       <div class="foot"><span class="hint">${lastT}${idxWarn}</span>${href?`<a class="btn pri" href="${href}" target="_blank" rel="noopener">開啟</a>`:`<span class="btn dis">開啟</span>`}</div></div>`}).join('')}${addCard}</div>
   <p class="hint" style="margin-top:14px">入口網站只讀取資料，不會修改各系統的資料。要新增或修改紀錄，請按「開啟」進入該系統。</p>`;
