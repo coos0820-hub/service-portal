@@ -203,7 +203,7 @@ main{min-height:0;display:grid;gap:1vw}
 
 <script>
 'use strict';
-const VER='看板 v1.8（2026-12-14）';
+const VER='看板 v1.9（2026-12-28）';
 /* ---------- 工具 ---------- */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -595,6 +595,10 @@ const uniqFs=a=>[...new Map(a.map(c=>[c.fsn,c])).values()]; // v1.7 分段的單
 /* 半天排程（同 Field Service v3.2）：開始日＋天數（0.5 為單位），12:00 以後開始＝從下午起 */
 function fsSlots(date,days,tStart){if(!date)return [];const m=String(tStart||'').match(/^(\d{1,2}):(\d{2})/);let u=Math.round(days*2),pm=m?(+m[1]*60+ +m[2])>=720:false,d=date;const out=[];
   while(u>0){let r=out.find(o=>o.d===d);if(!r){r={d,am:false,pm:false};out.push(r)}if(pm){r.pm=true;u--;d=addD(d,1);pm=false}else{r.am=true;u--;pm=true}}return out}
+/* v1.9 多天排程「當天」的時間：tStart 只管第一天、tEnd 只管最後一天；例 12/28 13:00 起 1.5 天＝28 日 13:00–17:30、29 日 08:30–17:30 */
+const _hmn=x=>{const m=String(x||'').match(/^(\d{1,2}):(\d{2})/);return m?+m[1]*60+ +m[2]:null};
+const dayIv=(sl,a,b,multi)=>{const F=['08:30','17:30'],ma=_hmn(a||''),mb=_hmn(b||'');if(!multi)return sl.am&&sl.pm?[a||F[0],b||F[1]]:sl.am?[a||F[0],'12:00']:['13:00',b||F[1]];
+  const s=ma==null||(ma>=720)!==!sl.am?(sl.am?F[0]:'13:00'):a;return [s,!sl.pm?'12:00':mb!=null&&mb>780?b:F[1]]};
 const slotOf=(c,d)=>(c.slots||[]).find(x=>x.d===d);
 const halfOf=(c,d)=>{const x=d&&slotOf(c,d);return x&&!(x.am&&x.pm)?(x.am?'上午':'下午'):''};
 const slotRank=(c,d)=>{const x=slotOf(c,d);return !x||x.am&&x.pm?1:x.am?0:2};
@@ -610,9 +614,9 @@ const nmTag=s=>rsNames().has(s)?'<span class="rsb">RS</span>':'';
 const ihTag=c=>c.r&&c.r.signal&&c.r.signal.kind==='廠內維修'?'<span class="ihb">廠內</span>':'';
 const live=c=>c.stage!=='取消'&&c.stage!=='轉系統部門';
 function custArea(name){const cs=(S.fs.set&&S.fs.set.customers)||[];const c=cs.find(x=>x.name===name);return c&&(c.area||'')}
-function timeTxt(c){const r=c.r;return (r.tStart?r.tStart+(r.tEnd?'–'+r.tEnd:''):'')}
+function timeTxt(c,d){const r=c.r,x=d&&r.tStart&&(c.slots||[]).length>1&&slotOf(c,d);if(x)return dayIv(x,r.tStart,r.tEnd,true).join('–');return (r.tStart?r.tStart+(r.tEnd?'–'+r.tEnd:''):'')}
 function chip(c,showStaff,day){const cls=fsCls(c),bd=fsBadge(c);
-  const sub=[c.seg?c.seg+'/'+c.segN+'段':'',halfOf(c,day),c.type,timeTxt(c),c.r.vehicle,showStaff?(c.staff.join('、')||'未指派'):''].filter(Boolean).join('・');
+  const sub=[c.seg?c.seg+'/'+c.segN+'段':'',halfOf(c,day),c.type,timeTxt(c,day),c.r.vehicle,showStaff?(c.staff.join('、')||'未指派'):''].filter(Boolean).join('・');
   return `<div class="chip ${cls}${bd?' bdg':''}" style="--c:${fsTC(c.type)}">${bd?`<i class="bd">${bd}</i>`:''}<b>${ihTag(c)?'🏭 ':''}${esc(c.sc)}</b><span>${esc(sub)}</span></div>`}
 function fsKpis(cs){
   const t=today(),ws=mondayOf(t),we=addD(ws,6);
@@ -643,7 +647,7 @@ function fsDay(m,cs){
   const staff=fsStaff();const rows=fsRows(td,false);
   const un=td.filter(c=>!c.staff.length);const idle=staff.filter(s=>!rows.includes(s));
   const card=c=>{const a=custArea(c.cust);const dn=(c.seg?`第 ${c.seg}／${c.segN} 段 `:'')+(c.days>1?`第 ${diffD(c.date,t)+1} 天／共 ${c.days} 天`:halfOf(c,t));
-    return `<div class="card ${fsCls(c)}${fsBadge(c)?' bdg':''}" style="--c:${fsTC(c.type)}">${fsBadge(c)?`<i class="bd">${fsBadge(c)}</i>`:''}<b>${ihTag(c)}${esc(c.sc)}</b><div class="m">${[c.type,timeTxt(c),c.r.vehicle?'🚐 '+c.r.vehicle:'',a?'📍'+a:'',dn,c.staff.length>1?'同行 '+c.staff.length+' 人':''].filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join('')}</div></div>`};
+    return `<div class="card ${fsCls(c)}${fsBadge(c)?' bdg':''}" style="--c:${fsTC(c.type)}">${fsBadge(c)?`<i class="bd">${fsBadge(c)}</i>`:''}<b>${ihTag(c)}${esc(c.sc)}</b><div class="m">${[c.type,timeTxt(c,t),c.r.vehicle?'🚐 '+c.r.vehicle:'',a?'📍'+a:'',dn,c.staff.length>1?'同行 '+c.staff.length+' 人':''].filter(Boolean).map(x=>`<span>${esc(x)}</span>`).join('')}</div></div>`};
   let h=rows.map(s=>`<div class="dr"><div class="nm">${esc(s)}${nmTag(s)}</div><div class="cards">${td.filter(c=>c.staff.includes(s)).map(card).join('')}</div></div>`).join('');
   if(un.length)h+=`<div class="dr"><div class="nm" style="color:var(--warn)">未指派</div><div class="cards">${un.map(card).join('')}</div></div>`;
   if(!h)h='<div class="empty big" style="margin-top:6vh">今天沒有排程</div>';
