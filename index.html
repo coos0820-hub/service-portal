@@ -118,7 +118,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.35 (2026-12-23)';
+const VER='v1.36 (2026-12-28)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -127,7 +127,7 @@ const BUILTIN=[
  {k:'fs',      name:'Field Service',code:'30', color:'var(--c-fs)',      match:/field|^\d*_?fs\b|排程/i, desc:'訊息單開立、排程、完工報告與結案'},
  {k:'cq',      name:'客戶問題點',   code:'40', color:'var(--c-cq)',      match:/客戶問題|客訴|issue/i,   desc:'客訴受理、調查、對策與結案，月報中英切換'},
  {k:'rs',      name:'Repair Shop',  code:'50', color:'#8e44ad',          match:/repair|維修排程|^\d*_?rs\b/i, desc:'工業／半導體維修排程、站別進度與看板'},
- {k:'sop',     name:'線上 SOP',     code:'70', color:'#00897B',          match:/^\d*_?sop\b|線上\s*sop|作業標準/i, desc:'電子版作業標準書，機種 → 製程 → SOP，組裝區內網 PC 查看'},
+ {k:'sop',     name:'線上 SOP',     code:'70', color:'#00897B',          match:/^\d*_?sop\b|線上\s*sop|作業標準/i, desc:'作業標準書、規格表、爆炸圖，依機種查詢'},
  {k:'fire',    name:'消防管理',     code:'85', color:'#b91c1c',          match:/消防/, desc:'自衛消防訓練、每月檢查、檢修申報與法規期限'}]; // v1.35
 let SYS=BUILTIN.map(x=>({...x,kind:x.k}));
 const reEsc=t=>String(t).replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
@@ -357,15 +357,21 @@ async function loadAll(){
   }catch(e){setStat('讀取失敗',true);toast('讀取失敗：'+e.message,true)}
   S.loading=false;S.check=null;render();
 }
-/* v1.34 線上 SOP：只讀 docs\<id>\rNN.json（不寫入 70）；docs 不存在＝還沒有 SOP */
+/* v1.36 線上 SOP：只讀 docs、specs、explode 的 <id>\rNN.json（不寫入 70）；資料夾不存在＝還沒有。待核准＝最新的草稿／待核准版是待核准（同線上 SOP 標題列） */
 async function sopScan(d){
-  let docs;try{docs=await d.getDirectoryHandle('docs')}catch(e){if(e.name==='NotFoundError')return {name:'(尚無 SOP)',data:{docs:[],bad:0},mod:0};throw e}
-  const out=[];let bad=0;
-  for await(const [id,dh] of docs.entries()){if(dh.kind!=='directory'||/^[._#]/.test(id))continue;
-    const revs=[];for await(const [fn,fh] of dh.entries()){if(fh.kind!=='file'||!/^r\d+\.json$/.test(fn))continue;
-      try{const f=await fh.getFile();const j=JSON.parse(await f.text());if(!j||j.app!=='sop-doc')throw 0;revs.push({st:j.status,fam:j.family||'',at:toTs(j.updatedAt)||f.lastModified})}catch(e){bad++}}
-    if(revs.length)out.push({eff:revs.some(r=>r.st==='effective'),pend:revs.some(r=>r.st==='pending'),fam:(revs.find(r=>r.fam)||{}).fam||'',at:Math.max(...revs.map(r=>r.at||0))})}
-  return {name:'docs（'+out.length+' 份）',data:{docs:out,bad},mod:0};
+  let bad=0;
+  const scan=async(sub,app)=>{
+    let dir;try{dir=await d.getDirectoryHandle(sub)}catch(e){if(e.name==='NotFoundError')return [];throw e}
+    const out=[];
+    for await(const [id,dh] of dir.entries()){if(dh.kind!=='directory'||/^[._#]/.test(id))continue;
+      const revs=[];for await(const [fn,fh] of dh.entries()){if(fh.kind!=='file'||!/^r\d+\.json$/.test(fn))continue;
+        try{const f=await fh.getFile();const j=JSON.parse(await f.text());if(!j||j.app!==app)throw 0;revs.push({n:+j.rev||parseInt(fn.slice(1),10),st:j.status,fam:j.family||'',at:toTs(j.updatedAt)||f.lastModified})}catch(e){bad++}}
+      if(!revs.length)continue;revs.sort((a,b)=>a.n-b.n);
+      const w=revs.filter(r=>r.st==='draft'||r.st==='pending').pop();
+      out.push({eff:revs.some(r=>r.st==='effective'),pend:!!w&&w.st==='pending',fam:(revs.find(r=>r.fam)||{}).fam||'',at:Math.max(...revs.map(r=>r.at||0))})}
+    return out};
+  const [docs,specs,exps]=await Promise.all([scan('docs','sop-doc'),scan('specs','sop-spec'),scan('explode','sop-explode')]);
+  return {name:'SOP '+docs.length+'、規格表 '+specs.length+'、爆炸圖 '+exps.length,data:{docs,specs,exps,bad},mod:0};
 }
 /* v1.35 消防管理：只讀 fire_status.json（工作名稱、期限，沒有姓名電話） */
 async function fireScan(d){
@@ -406,9 +412,9 @@ function summarize(key){
   if(k==='fire'){const L=d.items.filter(x=>x&&/^\d{4}-\d{2}-\d{2}$/.test(x.d)).map(x=>({...x,n:String(x.n||''),left:Math.round((new Date(x.d+'T00:00')-new Date(t+'T00:00'))/864e5)})).sort((a,b)=>a.left-b.left);
     const over=L.filter(x=>x.left<0),soon=L.filter(x=>x.left>=0&&x.left<=(+x.l||0)),nx=L[0];
     return {light:over.length?'r':soon.length?'y':'g',stats:[['逾期',over.length,over.length>0],['即將到期',soon.length]],last:toTs(d.at)||r.mod,note:nx?(nx.left<0?'最早逾期：':'最近期限：')+nx.d.slice(5).replace('-','/')+' '+nx.n+(nx.left<0?'（逾期 '+(-nx.left)+' 天）':nx.left===0?'（今天）':'（剩 '+nx.left+' 天）'):'沒有待辦期限'}}
-  if(k==='sop'){const eff=d.docs.filter(x=>x.eff),pend=d.docs.filter(x=>x.pend).length;const fc={};eff.forEach(x=>{const f=x.fam||'其他';fc[f]=(fc[f]||0)+1});
-    const note=(eff.length?Object.entries(fc).map(([f,n])=>f+' '+n+' 份').join('・'):'還沒有生效的 SOP')+(d.bad?'；'+d.bad+' 個版本檔讀不到':'');
-    return {stats:[['生效 SOP',eff.length],['待核准',pend,pend>0]],last:Math.max(0,...d.docs.map(x=>x.at)),note}}
+  if(k==='sop'){const all=[...d.docs,...d.specs,...d.exps],eff=all.filter(x=>x.eff),pend=all.filter(x=>x.pend).length,ne=L=>L.filter(x=>x.eff).length;const fc={};eff.forEach(x=>{const f=x.fam||'其他';fc[f]=(fc[f]||0)+1});
+    const note=(eff.length?'生效：'+Object.entries(fc).map(([f,n])=>f+' '+n+' 份').join('・'):'還沒有生效的文件')+(d.bad?'；'+d.bad+' 個版本檔讀不到':'');
+    return {stats:[['SOP',ne(d.docs)],['規格表',ne(d.specs)],['爆炸圖',ne(d.exps)],['待核准',pend,pend>0]],last:Math.max(0,...all.map(x=>x.at)),note}}
 }
 
 /* ---------- 畫面 ---------- */
@@ -450,7 +456,7 @@ function vHome(){
     const href=linkFor(s.k),sm=summarize(s.k),err=S.errs[s.k],info=S.info[s.k]||{},found=!!S.dirs[s.k];
     let body='';
     if(s.kind==='link')body='';
-    else if(sm)body=`<div class="stats">${sm.stats.map(([l,v,a])=>`<div class="st ${a?'alert':''}"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('')}</div>${sm.note?`<div class="hint">${esc(sm.note)}</div>`:''}`;
+    else if(sm)body=`<div class="stats"${sm.stats.length===4?' style="grid-template-columns:repeat(4,1fr)"':''}>${sm.stats.map(([l,v,a])=>`<div class="st ${a?'alert':''}"><div class="v">${v}</div><div class="l">${l}</div></div>`).join('')}</div>${sm.note?`<div class="hint">${esc(sm.note)}</div>`:''}`;
     else if(MODE()==='each'&&!found)body=`<div class="msg">${S.needGrant.includes(s.k)?'待授權讀取':'還沒指定這個系統的資料夾'}</div>`;
     else if(ready())body=`<div class="msg ${found?'err':''}">${found?esc(err||'尚無資料'):'在根目錄找不到這個系統的資料夾（可到共用設定指定）'}</div>`;
     else body=`<div class="msg">連結共用根目錄後顯示即時狀態</div>`;
