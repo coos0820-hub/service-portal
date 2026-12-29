@@ -178,6 +178,15 @@ main{min-height:0;display:grid;gap:1vw}
 .rc.pre{opacity:.6;background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.25) 0 .5em,transparent .5em 1em)}
 .rc .ok{position:absolute;right:.35em;top:.2em;background:rgba(255,255,255,.92);color:#1f9d55;border-radius:1em;padding:0 .35em;font-weight:700;font-size:.85em}
 .lg{display:flex;gap:1.2em;color:var(--sub);margin-top:.5em;font-size:.95em}.lg i{display:inline-block;width:.8em;height:.8em;border-radius:.15em;margin-right:.3em;vertical-align:-.05em}
+/* v1.10 公告跑馬燈 */
+#tick{display:flex;align-items:stretch;color:#fff;font-size:1.75em;font-weight:700;margin:0 -1.3vw -.6vh;height:2.1em;overflow:hidden;white-space:nowrap}
+#tick[hidden]{display:none}
+#tick .tl0{background:rgba(0,0,0,.28);padding:0 .9em;display:flex;align-items:center}
+#tick .tw{flex:1;min-width:0;overflow:hidden;display:flex;align-items:center}
+#tick .run{display:flex;width:max-content;min-width:200%;animation:tickrun 40s linear infinite}
+#tick .run>div{display:flex;min-width:50%;flex:none}
+#tick .run span,#tick .one{padding:0 1.6em}
+@keyframes tickrun{to{transform:translateX(-50%)}}
 </style>
 </head>
 <body>
@@ -196,6 +205,7 @@ main{min-height:0;display:grid;gap:1vw}
   <section id="kpi"></section>
   <main id="main"></main>
   <div id="prog"><i></i></div>
+  <div id="tick" hidden></div>
 </div>
 <div id="ov" hidden></div>
 <div id="panel" hidden></div>
@@ -203,7 +213,7 @@ main{min-height:0;display:grid;gap:1vw}
 
 <script>
 'use strict';
-const VER='看板 v1.9（2026-12-28）';
+const VER='看板 v1.10（2026-12-29）';
 /* ---------- 工具 ---------- */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -410,7 +420,7 @@ async function refresh(){
     if(e&&e.name==='NotFoundError'){S.dir=null;S.rep.fh=null;S.rsd.fh=null}
     S.err=(e&&e.message)||String(e);
   }
-  S.busy=false;render();
+  S.busy=false;render();if(!DEMO)await loadNotice();
 }
 async function ensureAndLoad(ask){
   const h=S.src.h;let p='prompt';
@@ -425,6 +435,42 @@ async function pickDir(){
   catch(e){if(e.name!=='AbortError')toast('指定失敗：'+e.message)}
 }
 function resetData(){S.dir=null;S.rep={fh:null,mod:0,data:null};S.fs={set:null,setMod:0,cd:{},cm:{}};S.okAt=0;S.err=''}
+
+/* ---------- v1.10 公告跑馬燈：只讀 01_共用設定\公告.json（入口網站「公告」頁發佈；算法同入口 ntLeft／ntLv） ---------- */
+const NT={items:[],bad:false,html:'',i:0};
+const NTC={urgent:'#b3261e',important:'#a34a00',normal:'#44566b'};
+const ntLeft=x=>diffD(today(),String(x.to).slice(0,10));
+const ntLv=x=>x.count&&ntLeft(x)<=1?'urgent':(NTC[x.level]?x.level:'normal');
+const ntTxt=x=>{if(!x.count)return '';const n=ntLeft(x);return n<=0?'（今天 '+String(x.to).slice(11,16)+' 截止）':'（剩 '+n+' 天）'};
+async function ntDir(){
+  if(!S.src||!S.src.h)return null;
+  if(S.src.via!=='入口網站（個別指定）'&&S.src.h!==S.dir){for await(const [n,x] of S.src.h.entries())if(x.kind==='directory'&&!/^[.#]/.test(n)&&RX.settings.test(n))return x}
+  const h=await idb.get('each_settings');try{if(h&&await h.queryPermission({mode:'read'})==='granted')return h}catch(e){}
+  return null;
+}
+async function loadNotice(){
+  let tm;
+  try{await Promise.race([(async()=>{const d=await ntDir();if(!d){NT.items=[];NT.bad=false;return}
+      const j=JSON.parse((await (await (await d.getFileHandle('公告.json')).getFile()).text()).replace(/^\uFEFF/,''));
+      if(!j||j.app!=='svc-notice'||!Array.isArray(j.items))throw new Error('公告檔格式不符');NT.items=j.items.filter(x=>x&&x.title&&x.from&&x.to);NT.bad=false})(),
+    new Promise((_,r)=>{tm=setTimeout(()=>r(new Error('公告讀取逾時')),8000)})])}
+  catch(e){if(e&&e.name==='NotFoundError'){NT.items=[];NT.bad=false}else NT.bad=true} // 壞檔：保留上一版
+  clearTimeout(tm);tickRender();
+}
+const tickH=()=>{const el=$('#tick');return el.hidden?0:el.offsetHeight+(window.innerHeight||1080)*.011};
+function tickRender(){
+  const el=$('#tick'),d=new Date(),now=ymd(d)+'T'+pad(d.getHours())+':'+pad(d.getMinutes()),R=Object.keys(NTC);
+  const L=NT.items.filter(x=>x.from<=now&&x.to>now).sort((a,b)=>R.indexOf(ntLv(a))-R.indexOf(ntLv(b))||String(a.to).localeCompare(String(b.to)));
+  if(!L.length&&!NT.bad){if(!el.hidden){el.hidden=true;NT.html='';if(hasData())render()}return}
+  const txt=L.map(x=>esc(x.title+ntTxt(x)));if(NT.bad)txt.push('⚠ 公告檔讀不到'+(L.length?'，顯示上一版':''));
+  const still=matchMedia('(prefers-reduced-motion: reduce)').matches; // 系統關閉動畫時：一次一則輪流
+  const one=`<div>${txt.map(x=>`<span>${x}</span>`).join('')}</div>`;
+  const h=`<div class="tl0">📢 公告${L.length?' '+L.length+' 則':''}</div><div class="tw">${still?`<div class="one">${txt[NT.i%txt.length]}</div>`:`<div class="run">${one}${one.replace('<div>','<div aria-hidden="true">')}</div>`}</div>`;
+  el.style.background=NTC[L.length?ntLv(L[0]):'normal'];
+  if(h===NT.html)return;const was=el.hidden;NT.html=h;el.innerHTML=h;el.hidden=false;
+  const run=el.querySelector('.run');if(run)run.style.animationDuration=Math.max(12,Math.round(run.offsetWidth/2/((window.innerWidth||1920)/16)))+'s';
+  if(was&&hasData())render();
+}
 
 /* ---------- 共用畫面 ---------- */
 function kpis(a){$('#kpi').innerHTML=a.map(([l,v,u,cls,x])=>`<div class="k ${cls||''}"><div class="l">${esc(l)}</div><div class="v">${v}${u?`<small>${esc(u)}</small>`:''}</div>${x?`<div class="x">${x}</div>`:''}</div>`).join('')}
@@ -521,7 +567,7 @@ function woProgress(days){
     const key=r.date+' '+(r.end||'');if(key>o.lk){o.lk=key;o.last=r.date;if(r.station)o.lastSt=r.station}});
   const list=Object.values(g).sort((a,b)=>b.lk.localeCompare(a.lk));
   if(!list.length)return '<div class="empty">近期沒有工單報工</div>';
-  const fsz=parseFloat(getComputedStyle(document.body).fontSize)||16,n=Math.max(3,Math.floor(((window.innerHeight||1080)*0.72-fsz*2.6)/(fsz*4.45)));
+  const fsz=parseFloat(getComputedStyle(document.body).fontSize)||16,n=Math.max(3,Math.floor(((window.innerHeight||1080)*0.72-tickH()-fsz*2.6)/(fsz*4.45)));
   return `<div class="wol">${list.slice(0,n).map(o=>`<div class="wo"><div class="a"><b>${esc(o.modelNo||o.model||'—')}</b>${o.modelNo&&o.model?`<span class="sub">${esc(o.model)}</span>`:''}<span class="w">${esc(o.wo)}</span><span class="r">${o.last===t?'今天':md(o.last)}・${fh(o.h)}h</span></div>
     <div class="sts">${stations.map(s=>`<span class="${s===o.lastSt?'l':o.st.has(s)?'d':''}">${esc(s.slice(0,2))}</span>`).join('')}</div></div>`).join('')}${list.length>n?`<div class="sub">…另 ${list.length-n} 張工單</div>`:''}</div>`;
 }
@@ -681,7 +727,7 @@ function fsMonth(m,cs){
   const weeks=days.length/7;
   const vis=cs.filter(c=>live(c)&&c.date&&c.end>=start&&c.date<=end);
   const fsz=parseFloat(getComputedStyle(document.body).fontSize)||16;
-  const mainH=(window.innerHeight||1080)*0.66;const per=Math.max(1,Math.floor((mainH/weeks-fsz*1.6)/(fsz*1.42))-1);
+  const mainH=(window.innerHeight||1080)*0.66-tickH();const per=Math.max(1,Math.floor((mainH/weeks-fsz*1.6)/(fsz*1.42))-1);
   const hd=['一','二','三','四','五','六','日'].map(x=>`<div class="h">${x}</div>`).join('');
   const cells=days.map(d=>{const x=vis.filter(c=>onDay(c,d)).sort((a,b)=>a.sc.localeCompare(b.sc));
     const more=x.length>per+1?x.length-per:0;const show=more?x.slice(0,per):x;
@@ -760,7 +806,7 @@ function startTimers(){
   if(!DEMO)refT=setInterval(()=>{if($('#ov').hidden)refresh()},C.refresh*1000);
   restartRot();
   setInterval(()=>{clock();if(new Date().getSeconds()<10)status()},10000);
-  setInterval(()=>{if(today()!==lastDay){location.reload();return}if(hasData())render()},60000);
+  setInterval(()=>{if(today()!==lastDay){location.reload();return}if(hasData())render();tickRender()},60000);setInterval(()=>{if(matchMedia('(prefers-reduced-motion: reduce)').matches){NT.i++;tickRender()}},8000);
 }
 async function wake(){try{if('wakeLock' in navigator&&document.visibilityState==='visible')await navigator.wakeLock.request('screen')}catch(e){}}
 document.addEventListener('visibilitychange',wake);

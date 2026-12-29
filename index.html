@@ -65,7 +65,7 @@ header .btn.pri{background:var(--acc);border-color:var(--acc)}
 @media(max-width:860px){.grid2{grid-template-columns:1fr}}
 .fld{display:flex;flex-direction:column;gap:4px;margin-bottom:10px}
 .fld>span{font-size:12px;color:var(--sub)}
-input[type=text],input[type=password],textarea,select{font:inherit;font-size:13px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;width:100%;background:#fff;color:var(--ink)}
+input[type=text],input[type=password],input[type=datetime-local],textarea,select{font:inherit;font-size:13px;border:1px solid var(--line);border-radius:6px;padding:6px 8px;width:100%;background:#fff;color:var(--ink)}
 textarea{resize:vertical}
 code{font-family:Consolas,monospace;background:#f1f3f6;padding:1px 4px;border-radius:4px;font-size:12px}
 table.tbl{border-collapse:collapse;width:100%;font-size:13px}
@@ -101,6 +101,9 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 .mbody{padding:8px 10px 12px 34px;border-bottom:1px solid var(--line)}.mchip{display:inline-flex;align-items:center;gap:4px;background:#eef3fa;border:1px solid #d5e0ee;border-radius:12px;padding:2px 4px 2px 10px;font-size:12.5px;font-family:Consolas,monospace;margin:0 6px 6px 0}
 .mchip button{border:none;background:none;color:#a33;cursor:pointer;font-size:13px;padding:0 4px}.fh .ib{border:1px solid var(--line);background:#fff;border-radius:5px;font-size:12px;padding:1px 7px;cursor:pointer;font-weight:400}
 .lamp{font-style:normal;font-size:12px;font-weight:700;border-radius:10px;padding:1px 9px;margin:0 auto 0 8px}.lamp.r{background:#dc2626;color:#fff}.lamp.y{background:#fbbf24;color:#422006}.lamp.g{background:#16a34a;color:#fff}
+.ntag{display:inline-block;color:#fff;border-radius:4px;padding:2px 9px;font-size:12px;font-weight:700;white-space:nowrap}
+.nrow{display:flex;gap:12px;align-items:flex-start;padding:11px 0;border-bottom:1px solid var(--line)}.nrow:last-child{border-bottom:0}.nrow.old{opacity:.65}
+.nrow .nb{flex:1;min-width:0;overflow-wrap:anywhere}.nrow .nb b{font-size:15px}.nrow .nx{white-space:pre-wrap;font-size:13px;margin:3px 0}
 .rolecb{display:inline-flex;align-items:center;gap:2px;margin-right:6px;font-size:12px;white-space:nowrap}
 </style>
 </head>
@@ -118,7 +121,7 @@ table.tbl{border-collapse:collapse;width:100%;font-size:13px}
 <main id="main"></main>
 
 <script>
-const VER='v1.36 (2026-12-28)';
+const VER='v1.37 (2026-12-29)';
 const SETFILE='共用設定.json';
 /* 內建系統類型：決定入口怎麼讀資料、首頁顯示哪些數字。首頁卡片清單本身存在共用設定 systems，可增刪排序 */
 const BUILTIN=[
@@ -336,7 +339,7 @@ function normSet(j){const d=DEF_SET();j=Object.assign(d,j);j.formats=Object.assi
 
 async function loadAll(){
   if(S.loading||!ready())return;S.loading=true;setStat('讀取中…');
-  S.data={};S.info={};S.errs={};Q.loaded=false;
+  S.data={};S.info={};S.errs={};Q.loaded=false;NT.loaded=false;
   try{
     if(MODE()==='each'){S.dirs={};for(const k in S.each)if(!S.needGrant.includes(k))S.dirs[k]={name:S.each[k].name,h:S.each[k]};render();try{await withTimeout(loadSettings(),10000,TMSG)}catch(e){if(!S.setExists)S.setBad=S.setBad||('讀取逾時：'+e.message);S.set=S.set||DEF_SET();buildSys();S.errs.settings=e.message}}
     else{await mapDirs();await loadSettings();
@@ -418,14 +421,14 @@ function summarize(key){
 }
 
 /* ---------- 畫面 ---------- */
-const TABS=[['home','首頁'],['kiosk','📺 看板'],['quote','💰 報價預估'],['settings','⚙ 共用設定'],['check','部署檢查']];
+const TABS=[['home','首頁'],['kiosk','📺 看板'],['quote','💰 報價預估'],['notice','📢 公告'],['settings','⚙ 共用設定'],['check','部署檢查']];
 function render(){
   if(!S._sysBuilt){buildSys();S._sysBuilt=1}
   $('#ver').textContent=VER;setStat(S.loading?'讀取中…':'');
   const br=$('#bRoot');const need=MODE()!=='each'&&(!S.root||S.perm!=='granted');
   br.style.display=need?'':'none';br.textContent=S.root?'授權讀取':'連結共用根目錄';
   $('#nav').innerHTML=TABS.map(([k,l])=>`<button data-tab="${k}" class="${S.tab===k?'on':''}">${l}</button>`).join('');
-  $('#main').innerHTML=S.tab==='home'?vHome():S.tab==='kiosk'?vKiosk():S.tab==='settings'?vSettings():S.tab==='quote'?vQuote():vCheck();
+  $('#main').innerHTML=S.tab==='home'?vHome():S.tab==='kiosk'?vKiosk():S.tab==='settings'?vSettings():S.tab==='quote'?vQuote():S.tab==='notice'?vNotice():vCheck();
   if(S.tab==='check'&&!S.check&&ready())runCheck();
 }
 const OLD_LINKS=['https://coos0820-hub.github.io/service-report/','https://coos0820-hub.github.io/field-service/'];
@@ -1137,6 +1140,101 @@ function qChange(tg){
   return false;
 }
 
+/* ================= 📢 公告（v1.37） =================
+   檔案：01_共用設定\公告.json（跟共用設定分開；中繼照原本的 01 同步到內網，約 5～15 分鐘）
+   {app:'svc-notice',ver:1,updatedAt,updatedBy,items:[{id,title,body,level:'urgent|important|normal',from,to,count,at,by}]}
+   from／to 是當地時間 'YYYY-MM-DDTHH:MM'；count＝顯示倒數，截止前一天起自動改成緊急。
+   讀取方：看板 kiosk.html 底部跑馬燈、現場電腦置頂小視窗（算法 ntLeft／ntLv 要一致） */
+const NFILE='公告.json';
+const NLV={urgent:['緊急','#b3261e'],important:['重要','#a34a00'],normal:['一般','#55616f']};
+const NT={loaded:false,busy:false,list:[],bad:'',err:'',ro:false,f:null,id:'',old:false};
+const ntLocal=d=>ymd(d)+'T'+pad(d.getHours())+':'+pad(d.getMinutes());
+const ntDay=s=>new Date(String(s).slice(0,10)+'T00:00');
+const ntLeft=x=>Math.round((ntDay(x.to)-ntDay(today()))/864e5);
+const ntLv=x=>x.count&&ntLeft(x)<=1?'urgent':(NLV[x.level]?x.level:'normal');
+const ntState=x=>{const n=ntLocal(new Date());return x.to<=n?'old':x.from>n?'wait':'on'};
+const ntFmt=s=>{const m=String(s).match(/^(\d{4})-(\d\d)-(\d\d)T(\d\d:\d\d)/);return m?(+m[1]!==new Date().getFullYear()?m[1]+'/':'')+(+m[2])+'/'+(+m[3])+' '+m[4]:String(s||'')};
+const ntTxt=x=>{if(!x.count)return '';const n=ntLeft(x);return n<=0?'今天 '+String(x.to).slice(11,16)+' 截止':'剩 '+n+' 天'};
+const ntNew=()=>{const a=new Date(),b=new Date();b.setDate(b.getDate()+7);return {title:'',body:'',level:'important',from:ntLocal(a),to:ymd(b)+'T17:30',count:true}};
+/* 讀檔分三種：確定不存在＝還沒有公告；檔案在但壞掉＝鎖定不寫入；讀到 */
+async function ntRead(h){
+  let s;try{s=await (await (await h.getFileHandle(NFILE)).getFile()).text()}
+  catch(e){if(e&&e.name==='NotFoundError')return {missing:true,items:[]};return {why:'讀取失敗（'+((e&&e.message)||e)+'）'}}
+  let j;try{j=JSON.parse(s.replace(/^\uFEFF/,''))}catch(e){return {why:s.trim()?'內容不完整或格式錯誤':'檔案是空的'}}
+  if(!j||j.app!=='svc-notice'||!Array.isArray(j.items))return {why:'內容不是公告檔'};
+  return {items:j.items.filter(x=>x&&x.id)};
+}
+async function ntLoad(){
+  const d=S.dirs.settings;if(!d||NT.busy)return;NT.busy=true;NT.err='';
+  try{await withTimeout((async()=>{const r=await ntRead(d.h);NT.bad=r.why||'';if(!r.why)NT.list=r.items;
+    try{await d.h.getFileHandle('_READONLY_COPY.json');NT.ro=true}catch(e){NT.ro=false}})(),10000,TMSG)}catch(e){NT.err=e.message}
+  NT.busy=false;NT.loaded=true;if(S.tab==='notice')render();
+}
+/* 每次存檔都重讀最新檔案，只改這一則 */
+async function ntWrite(fn,msg){
+  const d=S.dirs.settings;if(!d||!S.unlocked||NT.busy)return false;
+  try{
+    let p=await withTimeout(d.h.queryPermission({mode:'readwrite'}),6000,TMSG);if(p!=='granted')p=await withTimeout(d.h.requestPermission({mode:'readwrite'}),30000,TMSG);
+    if(p!=='granted'){toast('沒有寫入權限，公告沒有儲存',true);return false}
+    NT.busy=true;
+    const ro=await d.h.getFileHandle('_READONLY_COPY.json').then(()=>true,()=>false);
+    if(ro){NT.ro=true;toast('這是內網唯讀複本，請到連 SharePoint 的電腦發公告',true);return false}
+    const r=await ntRead(d.h);if(r.why){NT.bad=r.why;toast('公告檔讀不到（'+r.why+'），沒有儲存',true);return false}
+    if(r.missing&&NT.list.length){toast('公告檔不見了，沒有儲存。請先到 SharePoint 資源回收筒救回',true);return false}
+    const items=fn(r.items);if(!items){NT.list=r.items;toast('這則公告已經被其他電腦刪除，沒有儲存',true);return false}
+    const w=await (await d.h.getFileHandle(NFILE,{create:true})).createWritable();
+    await w.write(JSON.stringify({app:'svc-notice',ver:1,updatedAt:new Date().toISOString(),updatedBy:ls.get('svc_portal_me')||'管理者',items},null,1));await w.close();
+    NT.list=items;NT.bad='';toast(msg);return true;
+  }catch(e){toast('公告沒有儲存：'+e.message,true);return false}
+  finally{NT.busy=false;render()}
+}
+function vNotice(){
+  if(!ready()||!S.dirs.settings)return banner()+`<div class="card">公告存放在「01_共用設定」資料夾，請先連結共用根目錄或指定共用設定資料夾。</div>`;
+  if(S.setBad)return banner();
+  if(!S.set||!S.set.adminHash)return `<div class="card">還沒有管理密碼，請先到「共用設定」設定。</div>`;
+  if(!S.unlocked)return `<div class="card lock"><h3>📢 公告：管理者解鎖</h3><p class="hint">只有管理者能發公告，請輸入入口網站的管理密碼。</p><input type="password" id="pw1" placeholder="管理密碼" style="margin-bottom:8px"><button class="btn pri" data-act="unlock">解鎖</button></div>`;
+  if(!NT.loaded){ntLoad();return `<div class="card">讀取公告中…</div>`}
+  if(NT.err)return `<div class="banner bad"><b>公告讀不到</b><span>${esc(NT.err)}</span><button class="btn sm" data-act="nreload">↻ 重新讀取</button></div>`;
+  if(NT.bad)return `<div class="banner bad"><b>⛔ 公告檔讀不到，已鎖定</b><span>${esc(NT.bad)}</span></div><div class="card"><h3>怎麼處理</h3>${FIX_STEPS('01_共用設定',NFILE)}<button class="btn pri" data-act="nreload">↻ 重新讀取</button></div>`;
+  const f=NT.f=NT.f||ntNew(),by=k=>NT.list.filter(x=>ntState(x)===k);
+  const on=by('on').sort((a,b)=>Object.keys(NLV).indexOf(ntLv(a))-Object.keys(NLV).indexOf(ntLv(b))||String(a.to).localeCompare(String(b.to))),wait=by('wait').sort((a,b)=>a.from.localeCompare(b.from)),old=by('old').sort((a,b)=>b.to.localeCompare(a.to));
+  const dis=NT.ro?'disabled':'';
+  const row=(x,k)=>{const lv=k==='on'?ntLv(x):(NLV[x.level]?x.level:'normal');return `<div class="nrow ${k}"><span class="ntag" style="background:${NLV[lv][1]}">${NLV[lv][0]}</span><div class="nb"><b>${esc(x.title)}</b>${x.body?`<div class="nx">${esc(x.body)}</div>`:''}<div class="hint">${k==='wait'?esc(ntFmt(x.from))+' 開始，':''}${esc(ntFmt(x.to))} ${k==='old'?'已下架':'下架'}${k==='on'&&x.count?'・'+esc(ntTxt(x)):''}</div></div>
+    <div class="row">${k==='old'?`<button class="btn sm" data-act="ncopy" data-id="${esc(x.id)}" ${dis}>再發一次</button><button class="btn sm" data-act="ndel" data-id="${esc(x.id)}" ${dis}>刪除</button>`:`<button class="btn sm" data-act="nedit" data-id="${esc(x.id)}" ${dis}>修改</button><button class="btn sm" data-act="nend" data-id="${esc(x.id)}" ${dis}>${k==='wait'?'取消':'下架'}</button>`}</div></div>`};
+  return `${NT.ro?'<div class="banner">這是內網唯讀複本，只能看。請到連 SharePoint 的電腦發公告。</div>':''}
+  <div class="grid2"><div class="card"><h3>${NT.id?'修改公告':'新增公告'}</h3>
+    <label class="fld"><span>標題（最多 40 字）</span><input type="text" data-nf="title" maxlength="40" value="${esc(f.title)}"></label>
+    <label class="fld"><span>內容（選填，最多 200 字；看板跑馬燈只顯示標題）</span><textarea rows="4" data-nf="body" maxlength="200">${esc(f.body)}</textarea></label>
+    <label class="fld"><span>等級</span><select data-nf="level">${Object.entries(NLV).map(([k,v])=>`<option value="${k}" ${f.level===k?'selected':''}>${v[0]}（${{urgent:'紅',important:'橘',normal:'灰'}[k]}）</option>`).join('')}</select></label>
+    <div class="grid2"><label class="fld"><span>開始</span><input type="datetime-local" data-nf="from" value="${esc(f.from)}"></label><label class="fld"><span>截止（到時自動下架）</span><input type="datetime-local" data-nf="to" value="${esc(f.to)}"></label></div>
+    <label class="row" style="margin-bottom:12px"><input type="checkbox" data-nf="count" ${f.count?'checked':''}>顯示倒數，截止前 1 天自動改成緊急</label>
+    <div class="row"><button class="btn pri" data-act="nsave" ${dis}>${NT.id?'儲存修改':'發佈'}</button>${NT.id?'<button class="btn" data-act="ncancel">取消修改</button>':''}<button class="btn" data-act="nlock" style="margin-left:auto">上鎖</button></div>
+    <p class="hint">顯示在內網所有電腦。發佈後約 5～15 分鐘出現，很急的事請直接打電話。</p></div>
+  <div><div class="card"><div class="row"><h3 style="margin-right:auto">顯示中（${on.length} 則）</h3><button class="btn sm" data-act="nreload">↻ 重新讀取</button></div>${on.map(x=>row(x,'on')).join('')||'<div class="hint">目前沒有公告。</div>'}</div>
+    ${wait.length?`<div class="card"><h3>還沒開始（${wait.length} 則）</h3>${wait.map(x=>row(x,'wait')).join('')}</div>`:''}
+    ${old.length?`<div class="card"><div class="row"><h3 style="margin:0 auto 0 0">已下架（${old.length} 則）</h3><button class="btn sm" data-act="nold">${NT.old?'收合':'展開'}</button></div>${NT.old?old.map(x=>row(x,'old')).join(''):''}</div>`:''}</div></div>`;
+}
+async function ntAct(a,t){
+  if(a==='nreload'){NT.loaded=false;render();return}
+  if(a==='nlock'){if(S.dirty&&!confirm('共用設定還有未儲存的修改，仍要上鎖？'))return;S.unlocked=false;render();return}
+  if(a==='nold'){NT.old=!NT.old;render();return}
+  if(a==='ncancel'){NT.f=null;NT.id='';render();return}
+  if(!S.unlocked)return;
+  const x=NT.list.find(q=>q.id===t.dataset.id);
+  if(a==='nedit'||a==='ncopy'){if(!x)return;NT.f=Object.assign(ntNew(),{title:x.title||'',body:x.body||'',level:x.level,count:!!x.count},a==='nedit'?{from:x.from,to:x.to}:{});NT.id=a==='nedit'?x.id:'';render();window.scrollTo(0,0);return}
+  if(a==='nend'){if(!x||!confirm('把「'+x.title+'」下架？'))return;const now=ntLocal(new Date());
+    if(await ntWrite(L=>L.some(q=>q.id===x.id)?L.map(q=>q.id===x.id?{...q,from:q.from>now?now:q.from,to:now}:q):null,'已下架，約 5～15 分鐘後現場電腦消失')&&NT.id===x.id){NT.f=null;NT.id='';render()}return}
+  if(a==='ndel'){if(!x||!confirm('刪除「'+x.title+'」？刪除後不能復原。'))return;await ntWrite(L=>L.filter(q=>q.id!==x.id),'已刪除');return}
+  if(a==='nsave'){const f=NT.f,title=f.title.trim(),re=/^\d{4}-\d\d-\d\dT\d\d:\d\d$/;
+    if(!title){toast('請填標題',true);return}
+    if(!re.test(f.from)||!re.test(f.to)){toast('請填開始和截止時間',true);return}
+    if(f.to<=f.from){toast('截止要晚於開始',true);return}
+    if(f.to<=ntLocal(new Date())){toast('截止時間已經過了',true);return}
+    const id=NT.id,o={title,body:f.body.trim(),level:f.level,from:f.from,to:f.to,count:!!f.count,at:new Date().toISOString(),by:ls.get('svc_portal_me')||'管理者'};
+    const ok=await ntWrite(L=>id?(L.some(q=>q.id===id)?L.map(q=>q.id===id?{...q,...o}:q):null):[...L,{id:'N'+Date.now().toString(36),...o}],id?'公告已修改':'公告已發佈，約 5～15 分鐘後出現在現場電腦');
+    if(ok){NT.f=null;NT.id='';render()}}
+}
+
 /* ---------- 部署檢查 ---------- */
 /* v1.25 中繼每次執行會寫 _relay_time.json（{time,pc}）；沒有這個檔就不顯示 */
 async function relayAge(h){try{const o=await parseAny(await (await (await h.getFileHandle('_relay_time.json')).getFile()).text());const t=Date.parse(o&&o.time);if(isNaN(t))return null;const d=new Date(t);return {age:(Date.now()-t)/60000,pc:o.pc||'',hm:String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0')}}catch(e){return null}}
@@ -1199,6 +1297,7 @@ document.addEventListener('click',async e=>{
   if(t.dataset.tab){if(S.tab==='settings'&&S.unlocked)readForm();S.tab=t.dataset.tab;render();return}
   const a=t.dataset.act;
   if(/^q(login|logout|reload|tab|mclr|resetf|ladd|ldel|save|print|printid|del|copy|kadd|kdel|setsave)$/.test(a))return qAct(a,t);
+  if(/^n(save|edit|copy|end|del|cancel|reload|lock|old)$/.test(a))return ntAct(a,t);
   if(a==='root')return linkRoot();
   if(a==='switchroot'){if(!confirm('切換到 NAS 根目錄模式？\n\n• 共用設定.json 要先搬移（不是複製）到 NAS 的共用設定資料夾\n• 個別指定的資料夾會清除\n• 每台電腦要各自切換一次'))return;return linkRoot()}
   if(a==='grant')return grantRoot();
@@ -1274,6 +1373,7 @@ function searchRefocus(id,pos){const el=document.getElementById(id);if(el){el.fo
 document.addEventListener('compositionend',e=>{const tg=e.target;if(tg&&SEARCH_IDS.includes(tg.id))setTimeout(()=>{if(document.body.contains(tg))tg.dispatchEvent(new Event('input',{bubbles:true}))},0)});
 document.addEventListener('input',e=>{
   const tg=e.target;
+  if(tg.dataset.nf){if(NT.f)NT.f[tg.dataset.nf]=tg.type==='checkbox'?tg.checked:tg.value;return}
   if(SEARCH_IDS.includes(tg.id)&&e.isComposing)return;
   if(S.tab==='quote'&&qInput(tg))return;
   if(tg.id==='pq'||tg.id==='cqq'){if(S[tg.id]===tg.value)return;const pos=tg.selectionStart;S[tg.id]=tg.value;render();searchRefocus(tg.id,pos);return}
