@@ -186,6 +186,12 @@ main{min-height:0;display:grid;gap:1vw}
 #tick .run{display:flex;width:max-content;min-width:200%;animation:tickrun 40s linear infinite}
 #tick .run>div{display:flex;min-width:50%;flex:none}
 #tick .run span,#tick .one{padding:0 1.6em}
+#tick .fix{display:flex;flex:1;justify-content:space-evenly}#tick .fix span{padding:0 .8em}
+/* v1.11 格子放不下時自動縮小（fitView） */
+.cells.cp1 .chip{display:flex;align-items:baseline;gap:.45em;padding:.1em .4em;flex:none}
+.cells.cp1 .chip b{flex:0 1 auto;min-width:0}.cells.cp1 .chip span{flex:1 1 0;min-width:0}
+.cells.cp2{font-size:.84em}
+.cells .more{font-size:.82em;color:var(--sub);font-weight:700;line-height:1.2}
 @keyframes tickrun{to{transform:translateX(-50%)}}
 </style>
 </head>
@@ -213,7 +219,7 @@ main{min-height:0;display:grid;gap:1vw}
 
 <script>
 'use strict';
-const VER='看板 v1.10（2026-12-29）';
+const VER='看板 v1.11（2026-12-30）';
 /* ---------- 工具 ---------- */
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -463,12 +469,17 @@ function tickRender(){
   const L=NT.items.filter(x=>x.from<=now&&x.to>now).sort((a,b)=>R.indexOf(ntLv(a))-R.indexOf(ntLv(b))||String(a.to).localeCompare(String(b.to)));
   if(!L.length&&!NT.bad){if(!el.hidden){el.hidden=true;NT.html='';if(hasData())render()}return}
   const txt=L.map(x=>esc(x.title+ntTxt(x)));if(NT.bad)txt.push('⚠ 公告檔讀不到'+(L.length?'，顯示上一版':''));
-  const still=matchMedia('(prefers-reduced-motion: reduce)').matches; // 系統關閉動畫時：一次一則輪流
-  const one=`<div>${txt.map(x=>`<span>${x}</span>`).join('')}</div>`;
-  const h=`<div class="tl0">📢 公告${L.length?' '+L.length+' 則':''}</div><div class="tw">${still?`<div class="one">${txt[NT.i%txt.length]}</div>`:`<div class="run">${one}${one.replace('<div>','<div aria-hidden="true">')}</div>`}</div>`;
+  const still=matchMedia('(prefers-reduced-motion: reduce)').matches; // 系統關閉動畫時：放不下就一次一則輪流
   el.style.background=NTC[L.length?ntLv(L[0]):'normal'];
-  if(h===NT.html)return;const was=el.hidden;NT.html=h;el.innerHTML=h;el.hidden=false;
-  const run=el.querySelector('.run');if(run)run.style.animationDuration=Math.max(12,Math.round(run.offsetWidth/2/((window.innerWidth||1920)/16)))+'s';
+  const key=JSON.stringify([txt,L.length,innerWidth,getComputedStyle(el).fontSize,still?NT.i:0]);
+  if(key===NT.html&&!el.hidden)return;const was=el.hidden;NT.html=key;
+  const sp=txt.map(x=>`<span>${x}</span>`).join('');
+  el.innerHTML=`<div class="tl0">📢 公告${L.length?' '+L.length+' 則':''}</div><div class="tw"><div class="fix" style="flex:none">${sp}</div></div>`;el.hidden=false;
+  const tw=el.querySelector('.tw'),fx=tw.firstElementChild;
+  if(fx.offsetWidth<=tw.clientWidth)fx.style.flex=''; // 放得下：固定顯示不捲動
+  else if(still)tw.innerHTML=`<div class="one">${txt[NT.i%txt.length]}</div>`;
+  else{tw.innerHTML=`<div class="run"><div>${sp}</div><div aria-hidden="true">${sp}</div></div>`;const run=tw.firstElementChild;
+    run.style.animationDuration=Math.max(12,Math.round(run.offsetWidth/2/((window.innerWidth||1920)/16)))+'s'}
   if(was&&hasData())render();
 }
 
@@ -499,7 +510,17 @@ function render(){
   const m=$('#main');
   if(!hasData()){$('#kpi').innerHTML='';m.style.gridTemplateColumns='1fr';m.innerHTML=`<div class="empty big">${S.err?'⚠ '+esc(S.err):'讀取中…'}</div>`;return}
   try{if(C.show==='report')renderReport(v);else if(C.show==='rs')renderRs(v);else renderFs(v)}
-  catch(e){console.error(e);m.style.gridTemplateColumns='1fr';m.innerHTML=`<div class="empty big">畫面產生失敗：${esc(e.message)}</div>`}
+  catch(e){console.error(e);m.style.gridTemplateColumns='1fr';m.innerHTML=`<div class="empty big">畫面產生失敗：${esc(e.message)}</div>`;return}
+  fitView(m);
+}
+/* v1.11 內容超出時縮小：FS 週表格子 ① 名稱和內容併成一行 ② 字縮小 ③ 還放不下就顯示「＋N 件」；RS 表格字縮小（最小 0.76 倍） */
+function fitView(m){
+  m.querySelectorAll('.wg .cells').forEach(c=>{const p=c.parentElement,over=()=>p.scrollHeight>p.clientHeight+1;
+    for(const x of ['cp1','cp2'])if(over())c.classList.add(x);
+    if(!over())return;const mo=document.createElement('div');mo.className='more';let n=0;c.appendChild(mo);
+    while(c.children.length>2&&over()){mo.previousElementSibling.remove();mo.textContent='＋'+(++n)+' 件'}if(!n)mo.remove()});
+  m.querySelectorAll('.pn').forEach(p=>{const t=p.querySelector('.rsg');if(!t)return;const f0=parseFloat(getComputedStyle(t).fontSize);
+    for(let r=.94;r>.75&&p.scrollHeight>p.clientHeight+1;r-=.06)t.style.fontSize=(f0*r)+'px'});
 }
 function barHtml(parts,total){if(!total)return '<div class="bar"></div>';return `<div class="bar">${parts.filter(p=>p[1]>0).map(([c,v])=>`<i style="width:${v/total*100}%;background:${c}"></i>`).join('')}</div>`}
 function bars(rows,maxV,unit,cls){
@@ -812,7 +833,7 @@ async function wake(){try{if('wakeLock' in navigator&&document.visibilityState==
 document.addEventListener('visibilitychange',wake);
 let idleT;function unidle(){document.body.classList.remove('idle');clearTimeout(idleT);idleT=setTimeout(()=>document.body.classList.add('idle'),3000)}
 document.addEventListener('mousemove',unidle);
-window.addEventListener('resize',()=>{if(hasData())render()});
+window.addEventListener('resize',()=>{if(hasData())render();tickRender()});
 
 /* ---------- 示範資料 ---------- */
 function rng(seed){let s=seed;return ()=>{s=(s*1103515245+12345)%2147483648;return s/2147483648}}
